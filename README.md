@@ -4,22 +4,31 @@ Fever is a tactics game for Windows and Android built with Godot 4.7.2. Move a s
 
 ## Play a battle
 
-Tap a unit to see its movement and attack range. Tap a destination or drag the unit there. Choosing a reachable enemy moves your unit into range and opens the forecast. Confirm to start the minigame. Enemy turns and counters resolve automatically.
+Tap a unit to see its movement and attack range. Tap a destination or drag the unit there. Its card stays open and shows the defense bonus at the destination. Choosing a reachable enemy moves your unit into range and opens the forecast. Confirm to start the minigame. Enemy turns and counters resolve automatically. Glance, Hit and Crit! appear above the damage amount on the map.
 
-Forest and mountain tiles give defensive cover. Movement costs and accessible terrain depend on the unit's class. Fire beats Thunder, Thunder beats Water, and Water beats Fire.
+Press empty ground, an enemy, or a spent ally to place the white cursor immediately. Drag to browse neighboring tiles and units. Tap empty ground to see its portrait, defense bonus and movement costs for foot, mounted and flying units. A cross means the tile is impassable. Tapping an out-of-range enemy shows its ranges and backs out of the current forecast, tentative move or selection, one step per tap. Hold a reachable enemy to inspect its range. Gold corners appear only when an attack is ready to confirm.
 
+Foot and flying units have 2 movement points per turn. Cavaliers have 3. Climbing a mountain on foot costs both points. A unit’s map badge shows its class in its element’s color.
+
+The Android build opens in immersive fullscreen. Every battlefield is 7 columns by 13 rows, with two rows behind each starting formation. The tiles scale to fit between the cards. Forest and mountain tiles give defensive cover. Movement costs and accessible terrain depend on the unit's class. Fire beats Thunder, Thunder beats Water, and Water beats Fire.
+
+- The shared action button confirms a move, attack or heal for a ready ally. When browsing terrain or enemies, the chevrons open the end-turn confirmation.
 - Double-tap a unit on its current tile to wait.
-- Tap Undo to step back one action, including the enemy response. Hold it to rewind a turn.
+- Tap Undo and use the Turn or Move arrows to preview earlier or later positions. Tap outside to keep the displayed position, or press Escape to return to the present. Each move includes any enemy response.
 - Open the sliders in the lower right to change the squad, replay the current map, browse maps or practice any class.
 
 | Class | Touch controls | Keyboard |
 | --- | --- | --- |
-| Infantry | Swipe through gems and avoid saws | Move with WASD and hold Space to slice |
+| Infantry | Slice several shields per swipe, then lift to start a new swipe | Move with WASD and press Space for each swipe |
 | Cavalier | Swipe to change lanes, jump or duck | A and D change lanes, W or Space jumps, S ducks |
 | Flier | Tap to fly through gaps | Tap W or Space |
 | Archer | Hold to charge, drag to aim and release | Aim with WASD and hold and release Space |
 | Mage | Drag a gem through neighboring cells to make matches | Move with WASD and press Space to pick up or drop |
-| Healer | Tap above and below in time with the hearts | Alternate W and S on the beat |
+| Healer | Follow the repeating pattern of gold hearts | Press W for upper hearts and S for lower hearts |
+
+Infantry gets twelve shields in five waves with randomized counts, positions and angles. A single shield earns one point, a pair in one swipe earns three and a triple earns six. Reach 12 for a normal hit or 20 for a critical. A saw costs two points and ends the swipe. A missed shield or saw hit rules out a critical.
+
+Flier, Cavalier and Healer generate a new course or rhythm each round. Flier and Cavalier reach 1.3× their opening speed at Glance and 1.6× at Hit. Healer hearts travel at a steady speed and appear closer together after four and eight correct taps. Watch for a steep dive and climb in Flier. Archer targets hold still from the moment you release. Mage matches and successful Healer notes send a wave across an element-colored grid. Hit all thirteen in the correct lane for a critical heal.
 
 ## Run from source
 
@@ -38,7 +47,7 @@ Choose **Project → Export** and select **Windows** or **Android**. For command
 ```sh
 godot --headless --editor --import --quit
 godot --headless --export-release Windows build/Fever.exe
-godot --headless --export-debug Android build/Fever.apk
+godot --headless --export-debug Android build/Fever-0.78.apk
 ```
 
 The Android command makes a debug build for playtesting. Configure your own signing key before distributing a release.

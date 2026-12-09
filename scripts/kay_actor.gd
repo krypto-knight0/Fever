@@ -15,9 +15,12 @@ var rig
 var skeleton
 var player=AnimationPlayer.new()
 var horse
+var weapon
 var gallop
 var wings=[]
 var rest_angle=0.0
+var spent=false
+var map_surfaces=[]
 var traveling=false
 var feathers=0.0
 
@@ -52,7 +55,7 @@ func setup(kind,enemy):
 	rig.add_child(player)
 	player.add_animation_library("",animations())
 	var right=(UNDEAD_GEAR if foe else GEAR)[k]
-	if right: attach("handslot.r",right)
+	if right: weapon=attach("handslot.r",right)
 	if k==1:
 		attach("handslot.l","Skeleton_Shield_Small_A" if foe else "shield_badge")
 		mount()
@@ -131,6 +134,34 @@ func _process(dt):
 		wings[1].rotation.z=beat
 	if horse and traveling:
 		rig.position.y=.76+.07*sin(feathers*19)
+
+func set_spent(value):
+	if value==spent: return
+	spent=value
+	if map_surfaces.is_empty():
+		var shades={}
+		for part in find_children("*","MeshInstance3D",true,false):
+			if not part.mesh: continue
+			var originals=[]
+			var grays=[]
+			for i in part.mesh.get_surface_count():
+				var source=part.get_active_material(i)
+				if not shades.has(source):
+					var gray=ShaderMaterial.new()
+					gray.shader=preload("res://scripts/shaders/spent.gdshader")
+					if source is BaseMaterial3D:
+						gray.set_shader_parameter("tint",source.albedo_color)
+						gray.set_shader_parameter("palette",source.albedo_texture)
+					shades[source]=gray
+				originals.append(part.get_surface_override_material(i))
+				grays.append(shades[source])
+			map_surfaces.append({"part":part,"override":part.material_override,"originals":originals,"grays":grays})
+	for entry in map_surfaces:
+		var part=entry.part
+		part.material_override=null if spent else entry.override
+		var surfaces=entry.grays if spent else entry.originals
+		for i in surfaces.size():
+			part.set_surface_override_material(i,surfaces[i])
 
 func face(delta,combat=false):
 	if delta.length_squared()>0:

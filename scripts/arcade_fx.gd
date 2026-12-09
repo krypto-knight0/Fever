@@ -15,10 +15,11 @@ var drops={}
 var pop=0.0
 var promoted=0.0
 var action=0.0
+var hit_flash=0.0
 var impact=0.0
 var clock=0.0
 var beats=[]
-var dust_clock=0.0
+var ripples=[]
 
 func reset():
 	particles.clear()
@@ -27,12 +28,13 @@ func reset():
 	history.clear()
 	drops.clear()
 	beats.clear()
+	ripples.clear()
 	pop=0
 	promoted=0
 	action=0
 	impact=0
+	hit_flash=0
 	clock=0
-	dust_clock=0
 
 func wave(p,c,radius=102.0,time=.32,width=8.0,initial=5.0):
 	waves.append([p,c,radius,time,width,initial,0.0])
@@ -61,12 +63,19 @@ func slash(p,dir,c):
 	burst(p,c,13,1.12)
 	wave(p,WHITE,83,.21,6)
 
+func obstacle_hit(p):
+	hit_flash=.15
+	fail(p)
+
 func fail(p):
 	burst(p,RED,12,.84)
 	wave(p,RED,113,.25,10)
 
 func scored(g,p):
 	pop=.22
+	if g.k in [4,5]:
+		ripples.push_front(Vector3(p.x,p.y,clock))
+		if ripples.size()>3: ripples.pop_back()
 	match g.k:
 		1:
 			burst(p+Vector2(0,53),GOLD,12,.9,"shard",Vector2(0,95))
@@ -92,6 +101,7 @@ func ding():
 
 func tick(dt):
 	clock+=dt
+	hit_flash=maxf(0.0,hit_flash-dt)
 	for a in particles:
 		a[7]+=dt
 		a[0]+=dt*a[1]
@@ -122,17 +132,11 @@ func track(g,dt):
 	if g.k==3 and g.arrow_visible():
 		history.append([g.ball,0.0])
 	if g.k==2:
-		for pt in history: pt[0].x-=dt*482
+		for pt in history: pt[0].x-=dt*(462+58*g.current_grade())
 		if dt>0: history.append([g.flier_position()+Vector2(-21,10),0.0])
-	if g.k==1:
-		dust_clock-=dt
-		if dust_clock<=0 and g.pose!=1:
-			dust_clock=.105
-			var foot=Vector2(360+(g.lane_x-1)*202+sin(g.t*25)*45,g.charge_y()-3)
-			burst(foot,Color("ffdda5"),3,.27,"dust",Vector2(0,118))
 
 func draw_trail(g):
-	if g.k!=3 or history.size()<2: return
+	if history.size()<2 or g.k!=3: return
 	for i in range(1,history.size()):
 		var tail=g.LAUNCH.direction_to(g.aim)*lerpf(136.0,39.0,g.flight_progress)
 		var a=history[i-1][0]-tail
@@ -144,10 +148,23 @@ func draw_trail(g):
 		g.draw_line(a,b,Color(WHITE,.95*u),u*5+1,true)
 
 func draw_speed(g):
-	if g.k!=2 or not g.started or g.result>=0: return
+	if not g.started or g.result>=0: return
+	if g.k==1:
+		# Radiate from the crest, leaving the central lanes unobstructed.
+		var origin=Vector2(360,g.ROAD_HORIZON)
+		for i in 24:
+			var phase=fposmod(g.t*(1.72+.19*(i%3))+i*.391,1)
+			var edge=Vector2(-86 if i%2 else 806,358+fposmod(i*311,1190))
+			var ray=edge-origin
+			var end=origin+ray*(.52+.54*phase*phase)
+			var width=1.4+2.8*phase
+			var side=ray.normalized().orthogonal()*width
+			g.shape([end-side,end+side,end-ray*(.09+.13*phase)],Color(WHITE,sin(phase*PI)*(.72 if g.normal_reached() else .46)))
+		return
+	if g.k!=2: return
 	var strength=.60+clampf(pop*3.5+action*2.8+promoted,0,1)*.4
 	for i in 14:
-		var q=fposmod(clock*2.8+i*.371,1)
+		var q=fposmod(g.flight_scroll*2.8+i*.371,1)
 		var a=Vector2(790-q*970,213+fposmod(i*213,1010))
 		var b=a+Vector2(52+i%4*22,0)
 		g.draw_line(a,b,Color(WHITE,strength*.68*sin(q*PI)),2+i%4,true)

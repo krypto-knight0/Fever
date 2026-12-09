@@ -9,6 +9,8 @@ const CORAL=Color("ff785c")
 const SUN=Color("ffd36a")
 const ICE=Color("8bd8fa")
 const ELEMENT=[Color("ed5344"),Color("298be7"),Color("21ac72")]
+const RESULT_NAMES=["Miss","Glance","Hit","Crit!"]
+const RESULT_COLORS=[Color.WHITE,Color("67bdff"),Color("ffda52"),Color("ff6944")]
 var font=ThemeDB.fallback_font
 
 func box(x,y,w,h,c,r=0):
@@ -38,10 +40,35 @@ func stroke(points,col,w=4):
 func shape(points,col):
 	draw_colored_polygon(PackedVector2Array(points),col)
 
+const CLASS_ICONS=["sword","horse","wing","bow","magic","heal"]
+const MOVE_ICONS=["boot","horse","wing"]
+const TERRAIN_TINT=[Color("b6dd89"),Color("96cb9b"),Color("b6c6c7"),Color("98d6e5"),Color("c7d5b4")]
+static var landscapes={}
+
+func terrain_portrait(k,x,y):
+	if not landscapes.has(k):
+		landscapes[k]=load("res://art/portraits/terrain%d.png"%k)
+	box(x-57,y-57,114,114,TERRAIN_TINT[k],24)
+	draw_texture_rect(landscapes[k],Rect2(x-56,y-56,112,112),false)
+	box(x-36,y+49,72,6,TERRAIN_TINT[k].darkened(.24),3)
+
 func icon(id,x,y,s=1.0,col=INK):
 	draw_set_transform(Vector2(x,y),0,Vector2.ONE*s)
 	
 	match id:
+		"boot":
+			shape([Vector2(-13,-18),Vector2(5,-18),Vector2(4,-2),Vector2(11,5),Vector2(18,6),Vector2(20,13),Vector2(-15,13),Vector2(-14,3)],col)
+			stroke([Vector2(-15,17),Vector2(19,17)],col,4)
+		"horse":
+			# A chess knight profile, drawn with the same solid strokes as the combat icons.
+			shape([Vector2(-15,18),Vector2(-10,8),Vector2(-3,1),Vector2(-4,-4),Vector2(-12,1),Vector2(-19,-3),Vector2(-16,-10),Vector2(-6,-17),Vector2(-7,-22),Vector2(0,-18),Vector2(5,-21),Vector2(12,-13),Vector2(15,-3),Vector2(15,9),Vector2(19,18)],col)
+		"wing":
+			shape([Vector2(-17,16),Vector2(-16,3),Vector2(-9,-6),Vector2(19,-18),Vector2(13,-6),Vector2(1,-1),Vector2(13,-3),Vector2(7,6),Vector2(-3,9),Vector2(4,9),Vector2(-4,15)],col)
+		"bow":
+			draw_arc(Vector2(-14,13),29,-PI*.5,.04,16,col,4.5,true)
+			stroke([Vector2(-14,-16),Vector2(15,14)],col,3)
+			stroke([Vector2(-14,13),Vector2(15,-16)],col,4)
+			shape([Vector2(18,-19),Vector2(15,-8),Vector2(7,-16)],col)
 		"retry":
 			draw_arc(Vector2.ZERO,16,-PI*.73,PI*.96,28,col,5,true)
 			shape([Vector2(-18,-2),Vector2(-17,-23),Vector2(1,-10)],col)
@@ -79,6 +106,10 @@ func icon(id,x,y,s=1.0,col=INK):
 			stroke(pts,col,4)
 			if id=="ward":
 				shape([Vector2(0,-16),Vector2(14,-11),Vector2(12,6),Vector2(0,17)],col)
+		"terrain_def":
+			stroke([Vector2(-18,7),Vector2(0,17),Vector2(18,7)],col,4)
+			stroke([Vector2(-18,0),Vector2(0,10),Vector2(18,0)],col,4)
+			shape([Vector2(-19,-7),Vector2(0,-18),Vector2(19,-7),Vector2(0,4)],col)
 		"skill","target":
 			draw_arc(Vector2.ZERO,14,0,TAU,32,col,3.5,true)
 			for d in [Vector2.LEFT,Vector2.UP,Vector2.DOWN,Vector2.RIGHT]:

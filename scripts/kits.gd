@@ -16,7 +16,7 @@ func geometry(id):
 	elif id.begins_with("shape-") or id=="column-rounded":
 		source="prototype"
 	var path="res://art/%s/%s.glb"%[source,id]
-	if id in ["arrow_bow","spellbook_open"]:
+	if id in ["arrow_bow","spellbook_open","shield_badge","Skeleton_Shield_Small_A"]:
 		path="res://art/kay/"+id+".gltf"
 	var scene=load(path).instantiate()
 	var part=scene if scene is MeshInstance3D else scene.find_children("*","MeshInstance3D",true,false)[0]

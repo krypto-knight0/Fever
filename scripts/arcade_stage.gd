@@ -1,7 +1,6 @@
 extends Node3D
 
-# The arcade camera uses the same 100 pixels per world unit as the tactics map.
-# Mesh centers and playfield hit tests share the same portrait coordinates.
+# Stage coordinates use 100 pixels per world unit on the interaction plane.
 const Kit=preload("res://scripts/kits.gd")
 const GOLD=Color("ffc43f")
 const TILE=Color("374a70")
@@ -14,15 +13,25 @@ var previous
 const Actor=preload("res://scripts/kay_actor.gd")
 var hero
 var other
+var hero_meshes=[]
+const Aura=preload("res://scripts/power_aura.gd")
+var auras=[]
+var axe_sparks
+var rear_hooves=[]
+var white_flash=StandardMaterial3D.new()
+var flashing=false
+var previous_tier=-1
 var clouds=ShaderMaterial.new()
 var scenery=[]
 var road_mat=ShaderMaterial.new()
 var track=MeshInstance3D.new()
 var meadow=ShaderMaterial.new()
+var grid=ShaderMaterial.new()
 var sun=MeshInstance3D.new()
 var trails=preload("res://scripts/flight_trails.gd").new()
 
 func _ready():
+	white_flash.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	position=Vector3(100,0,0)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=14
@@ -39,6 +48,7 @@ func _ready():
 	clouds.shader=preload("res://scripts/shaders/cloud.gdshader")
 	road_mat.shader=preload("res://scripts/shaders/road.gdshader")
 	meadow.shader=preload("res://scripts/shaders/meadow.gdshader")
+	grid.shader=preload("res://scripts/shaders/arcade_grid.gdshader")
 	track.mesh=QuadMesh.new()
 	track.material_override=road_mat
 	add_child(track)
@@ -56,11 +66,24 @@ func enter(game):
 		if not game.entering: suspend_world()
 	clear_cast()
 	camera.size=14
-	camera.position=Vector3(0,0,16)
-	track.visible=game.k in [0,1,3]
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE if game.k==2 else Camera3D.PROJECTION_ORTHOGONAL
+	camera.rotation=Vector3(-.072,-.55,0) if game.k==2 else Vector3.ZERO
+	camera.position=camera.basis.z*16
+	trails.basis=Basis.IDENTITY
+	if game.k==2:
+		camera.fov=rad_to_deg(2.0*atan(700.0/game.FLIGHT_DISTANCE))
+		camera.position=camera.basis.z*(game.FLIGHT_DISTANCE+game.FLIGHT_PLANE)*.01
+		var scale_xy=(camera.position.length()-trails.DEPTH)*100.0/game.FLIGHT_DISTANCE
+		trails.basis=camera.basis.scaled_local(Vector3(scale_xy,scale_xy,1))
+	track.visible=game.k!=2
 	sun.visible=game.k<4
-	trails.visible=game.k==2
-	if game.k in [0,3]:
+	trails.visible=game.k in [1,2]
+	if game.k in [4,5]:
+		track.material_override=grid
+		track.mesh.size=Vector2(7.2,14)
+		track.position=Vector3(0,0,-6)
+		grid.set_shader_parameter("healer",game.k==5)
+	elif game.k in [0,3]:
 		track.material_override=meadow
 		var ground=game.target_ground() if game.k==3 else 718.0
 		meadow.set_shader_parameter("clearing_y",(ground-440)/975.0)
@@ -75,6 +98,25 @@ func enter(game):
 		road_mat.set_shader_parameter("crest_drop",game.CREST_DROP/game.ROAD_RUN)
 		road_mat.set_shader_parameter("projection_depth",h/game.ROAD_RUN)
 	hero=cast(game.player)
+	flashing=false
+	previous_tier=-1
+	if game.k<=2:
+		hero_meshes=hero.find_children("*","MeshInstance3D",true,false)
+	if game.k==0:
+		var edge=Aura.new()
+		hero.weapon.add_child(edge)
+		edge.position=Vector3(-.30,.70,0)
+		var shoulder=Aura.new()
+		hero.add_child(shoulder)
+		shoulder.position=Vector3(-.18,1.62,-.26)
+		shoulder.scale=Vector3.ONE*1.28
+		auras.assign([edge,shoulder])
+		axe_sparks=preload("res://scripts/axe_sparks.gd").new()
+		axe_sparks.blade=edge
+		hero.add_child(axe_sparks)
+	elif game.k==1:
+		for foot in ["leg-back-left","leg-back-right"]:
+			rear_hooves.append(hero.horse.find_child(foot,true,false))
 	if game.k!=4:
 		other=cast(game.victim)
 		if game.k in [1,2]: other.hide()
@@ -116,13 +158,18 @@ func cast(unit):
 	return body
 
 func clear_cast():
+	hero_meshes.clear()
+	auras.clear()
+	axe_sparks=null
+	rear_hooves.clear()
+	trails.reset_hooves()
 	for body in [hero,other]:
 		if is_instance_valid(body): body.free()
 	hero=null
 	other=null
 
 func pose_at(body,x,y,z,scale_factor,yaw,tilt=0.0):
-	body.position=Vector3(x-360,700-y,z)*.01
+	body.position=camera.basis*Vector3(x-360,700-y,z)*.01
 	body.rotation=Vector3(0,yaw,tilt)
 	body.scale=Vector3.ONE*scale_factor
 
@@ -130,12 +177,22 @@ func aim_bow():
 	hero.play("Ranged_Bow_Draw",.36)
 	hero.player.queue("Ranged_Bow_Aiming_Idle")
 
+func swing(g):
+	axe_sparks.swing(g.RESULT_COLORS[g.current_grade()])
+	hero.play("Melee_1H_Attack_Slice_Horizontal" if g.score%2 else "Melee_1H_Attack_Chop",.35)
+	hero.player.queue("Idle_A")
+	other.play("Hit_B",.29)
+	other.player.queue("Melee_Blocking")
+
 func reward(g):
 	match g.k:
 		0:
-			hero.play("Melee_1H_Attack_Slice_Horizontal" if g.score%2 else "Melee_1H_Attack_Chop",.39)
-			hero.player.queue("Idle_A")
-		3: other.play("Hit_B",.42)
+			if g.swipe_hits>=2:
+				axe_sparks.combo(g.swipe_hits,g.RESULT_COLORS[g.current_grade()])
+				auras[0].flare(g.swipe_hits)
+		3:
+			other.process_mode=Node.PROCESS_MODE_INHERIT
+			other.play("Hit_B",.42)
 		4:
 			hero.play("Ranged_Magic_Spellcasting",.55)
 			hero.player.queue("Idle_A")
@@ -148,7 +205,9 @@ func conclude(g):
 		0,1,2:
 			other.show()
 			other.play("Melee_Blocking")
-			if g.k==0: hero.play("Melee_1H_Attack_Slice_Horizontal",.86)
+			if g.k==0:
+				axe_sparks.swing(g.RESULT_COLORS[g.result],.86)
+				hero.play("Melee_1H_Attack_Slice_Horizontal",.86)
 			if g.k==2: hero.play("Jump_Idle")
 		4: hero.play("Ranged_Magic_Spellcasting",.76)
 		5:
@@ -173,13 +232,37 @@ func prop(id,x,y,z,w,h,d,rot=Vector3.ZERO,color=null):
 	obj.visible=true
 	obj.material_override=kit.finish(color) if color!=null else null
 	var basis=Basis.from_euler(rot).scaled_local(Vector3(w,h,d)*.01/entry[3])
-	obj.transform=Transform3D(basis,Vector3(x-360,700-y,z)*.01-basis*entry[2])
+	if id.begins_with("block-") or id.begins_with("cloud"):
+		basis=camera.basis*basis
+	obj.transform=Transform3D(basis,camera.basis*Vector3(x-360,700-y,z)*.01-basis*entry[2])
 	return obj
 
+func update_grade_effects(g):
+	var tier=g.current_grade()
+	if previous_tier!=tier:
+		var tint=g.RESULT_COLORS[tier]
+		if g.k==0:
+			for aura in auras: aura.set_grade(tier,tint)
+		elif g.k in [4,5]:
+			var element=g.ELEMENT[g.player.e]
+			grid.set_shader_parameter("element",element if tier==0 else element.lerp(tint,.81))
+		previous_tier=tier
+	var hit=g.fx.hit_flash>0
+	if flashing!=hit:
+		flashing=hit
+		for part in hero_meshes:
+			part.material_overlay=white_flash if hit else null
+
 func render_game(g):
+	update_grade_effects(g)
 	cursor=0
 	if g.k in [0,1,2,3]:
 		landscape(g)
+	else:
+		grid.set_shader_parameter("phase",g.fx.clock)
+		for i in 3:
+			var pulse=g.fx.ripples[i] if i<g.fx.ripples.size() else Vector3(0,0,-10)
+			grid.set_shader_parameter("hit"+str(i),pulse)
 	match g.k:
 		0: slicing(g)
 		1: road(g)
@@ -191,41 +274,45 @@ func render_game(g):
 		pool[i][0].visible=false
 
 func landscape(g):
-	sun.position=Vector3(-2.24 if g.k==3 else 1.91,3.94,-10.3)
+	var sky_z=-4500.0 if g.k==2 else -1400.0
+	var sun_z=sky_z-300.0
+	var sky_scale=(g.FLIGHT_DISTANCE+g.FLIGHT_PLANE-sun_z)/g.FLIGHT_DISTANCE if g.k==2 else 1.0
+	sun.basis=camera.basis.scaled_local(Vector3.ONE*sky_scale)
+	sun.position=camera.basis*Vector3((-2.24 if g.k==3 else 1.91)*sky_scale,3.94*sky_scale,sun_z*.01)
 	sun.material_override.set_shader_parameter("phase",g.t)
-	var breeze=78 if g.k==2 else 15
+	var breeze=g.flight_scroll*78 if g.k==2 else g.t*15
 	for i in 6:
-		var x=fposmod(439.0*i-breeze*g.t+248,1130)-205
+		var x=fposmod(439.0*i-breeze+248,1130)-205
 		var y=[273,364,475,580,648,424][i]
 		var width=[211,168,257,177,228,122][i]
-		var cloud=prop("cloud-wide" if i%2 else "cloud",x,y,-960+i*5,width,width*(.32 if i%2 else .43),84)
+		var z=sky_z+i*5
+		var factor=(g.FLIGHT_DISTANCE+g.FLIGHT_PLANE-z)/g.FLIGHT_DISTANCE if g.k==2 else 1.0
+		width*=factor
+		var cloud=prop("cloud-wide" if i%2 else "cloud",360+(x-360)*factor,700+(y-700)*factor,z,width,width*(.32 if i%2 else .43),84)
 		cloud.material_override=clouds
-	var scroll=110 if g.k==2 else 0
 	if g.k in [0,1,3]:
 		for i in 6:
-			var hill=prop("cloud-wide",i*164-31,483+(i%3)*24,-761,441,257,88)
+			var hill=prop("cloud-wide",i*164-31,483+(i%3)*24,-1170,441,257,88)
 			hill.material_override=kit.finish(Color("76bbb0" if i%2 else "6baea5"))
 		return
-	# The top plane and the prop at its center share a projected anchor.
-	# Neighboring ledges stop short of each other's trunks.
-	for i in 8:
-		var x=fposmod(i*182.0-g.t*scroll,1456)-315
-		var y=775+sin(3.7*i)*82
-		ledge("block-grass-large-tall",x,y,-790,204,820,170,.16,0)
-		plant("tree-pine",x+27,y,-664,75,151,76,i,0)
-	for i in 7:
-		var x=fposmod(i*194.0-g.t*scroll*1.7,1358)-220
-		var y=1002+cos(2.1*i)*62
-		ledge("block-grass-overhang-large-tall",x,y,-486,219,548,164,.19,1)
-		plant("tree" if i%3 else "tree-pine",x-17,y,-336,120,200,112,i*1.23,1)
-	for i in 6:
-		var x=fposmod(i*200.0-g.t*scroll*3,1200)-200
-		ledge("block-grass",x,1186,-186,213,310,159,.21,2)
-		plant(["mushrooms","flowers","grass"][i%3],x-36,1186,-69,73,46,60,.17,2)
-
-func ledge(id,x,top,z,w,h,d,tilt,layer):
-	var land=prop(id,x,top+.5*h*cos(tilt),z,w,h,d,Vector3(tilt,0,0))
-	land.material_override=scenery[layer]
+	# Parallel banks run along the same diagonal as the gates. Real depth
+	# shrinks the far trees and exposes more of the course to the right.
+	for layer in 3:
+		var spacing=[216.0,188.0,162.0][layer]
+		var count=[13,12,11][layer]
+		var scroll=g.flight_scroll*g.FLIGHT_SPEED
+		for i in count:
+			var x=fposmod(i*spacing-scroll,count*spacing)-[620,470,330][layer]
+			var z=g.FLIGHT_PLANE-g.course_depth(x)-[1550,990,477][layer]
+			var y=[850,1060,1330][layer]+sin(i*3.7)*[102,63,18][layer]
+			var id=["block-grass-large-tall","block-grass-overhang-large-tall","block-grass"][layer]
+			var width=spacing*sqrt(1+g.FLIGHT_SLOPE*g.FLIGHT_SLOPE)
+			var land=prop(id,x,y+530,z,width+2,1060,298,Vector3(0,atan(g.FLIGHT_SLOPE),0))
+			land.material_override=scenery[layer]
+			if layer==2:
+				plant(["mushrooms","flowers","grass"][i%3],x,y,z,89,57,72,i,layer)
+			else:
+				plant("tree-pine" if i%3 or layer==0 else "tree",x,y,z,148,235+53*cos(i),151,i,layer)
 
 func plant(id,x,ground,z,w,h,d,yaw,layer):
 	# A pure yaw preserves the mesh's bottom edge at the ground coordinate.
@@ -244,14 +331,19 @@ func slicing(g):
 	meadow_edges()
 	prop("shape-cylinder",enemy_x,ground,45,190*scale_factor,8,54*scale_factor,Vector3(1.52,0,0),Color("a77550"))
 	pose_at(other,enemy_x,ground,215,scale_factor*(.83 if other.k==1 else 1.0),-.40)
-	pose_at(hero,57+46*dash,1648-45*dash,710,3.12,2.62-.34*dash)
+	pose_at(hero,57+46*dash,1562-45*dash,710,3.12,2.62-.34*dash)
 	if g.result>=0: return
 	# The touch plane sits in front of both actors, including during a slice.
 	for o in g.items:
 		if o[2]<0:
 			prop("saw",o[0].x,o[0].y,1320,128,128,33,Vector3(.1,.1,-g.t*4.2),Color("82364c"))
 		else:
-			jewel(o[0].x,o[0].y,1320,g.slice_size(),o[2],g.t*3.3,g.GEM)
+			var p=o[0]
+			var d=g.slice_size()
+			var tilt=.31*sin(g.t*4+p.x*.012)
+			var round_shield=o[2]==1
+			var id="Skeleton_Shield_Small_A" if round_shield else "shield_badge"
+			prop(id,p.x,p.y,1320,d,d if round_shield else d*1.12,d*.24,Vector3(-.1,.35*sin(g.t*5+o[2]),tilt))
 
 func road(g):
 	var progress=1.0-g.pose_left/(.57+g.skill*.028)
@@ -264,7 +356,14 @@ func road(g):
 	hero.rig.rotation.x=crouch*1.02
 	hero.rig.position.y=.76-crouch*.26+sin(g.t*19)*.025
 	hero.scale.y*=1.0-.26*crouch
-	var travel=g.course_time()
+	var hoof_points=PackedVector2Array()
+	for hoof in rear_hooves:
+		var bounds=hoof.get_aabb()
+		var sole=bounds.get_center()-Vector3.UP*bounds.size.y*.5
+		var p=to_local(hoof.to_global(sole))
+		hoof_points.append(Vector2(360+p.x*100,700-p.y*100))
+	trails.draw_hooves(g,hoof_points)
+	var travel=g.t
 	road_mat.set_shader_parameter("scroll",travel/g.APPROACH)
 	for i in 18:
 		var q=fposmod(i*.08+travel/g.APPROACH,1.2-g.FAR_LIMIT)+g.FAR_LIMIT
@@ -329,7 +428,7 @@ func flight(g):
 	var pos=g.flier_position()
 	var dive=g.finish_progress()
 	var bank=lerpf(clampf(-g.vy*.00065,-.45,.37),-.92,smoothstep(.06,.75,dive))
-	pose_at(hero,pos.x,pos.y+52,305,.485+.15*dive,.58+.51*dive,bank)
+	pose_at(hero,pos.x,pos.y+64,g.FLIGHT_PLANE,.60+.12*dive,1.91-.95*dive,bank)
 	if g.result>=0:
 		var x=lerpf(915,547,smoothstep(0.0,.65,dive))
 		prop("block-grass",x,1324,95,321,342,213,Vector3(.22,.04,0))
@@ -340,17 +439,24 @@ func flight(g):
 		var x=o[0]
 		var ceiling=o[1]-o[2]*.5
 		var canopy=o[1]+o[2]*.5
-		if x>=-145 and x<=865:
-			var height=maxf(420,1500-canopy)
-			prop("tree-pine",x,canopy+height*.5,179,269,height,174,Vector3(0,.38,0))
+		if x>=-145 and x<=1150:
+			# Scale all axes together. The bluff carries the tree at the gate
+			# height, so neither distance nor gap height stretches the crown.
+			var z=g.FLIGHT_PLANE-g.course_depth(x)
+			var dimensions=kit.geometry("tree-pine").get_aabb().size
+			dimensions*=268.0/dimensions.x
+			var ground=canopy+dimensions.y
+			var rot=camera.basis*Basis(Vector3.UP,canopy*.013)
+			prop("tree-pine",x,canopy+dimensions.y*.5,z,dimensions.x,dimensions.y,dimensions.z,rot.get_euler())
+			prop("block-grass-large-tall",x,ground+536,z,264,1080,260,Vector3(0,.22,0))
 		if x>g.VOLLEY_START or g.volley_x(x)< -75: continue
 		for j in ceili((ceiling-138)/43.0):
 			var goal_y=ceiling-8-j*43
 			var spread=j*43/maxf(1,ceiling-138)
 			var p=g.volley_position(x,goal_y,spread)
 			var tangent=g.volley_position(x-1,goal_y,spread)-p
-			var dart=prop("arrow_bow",p.x,p.y,368+j*2,17,18,70,Vector3(0,PI/2,0))
-			dart.rotate_z(-tangent.angle())
+			var dart=prop("arrow_bow",p.x,p.y,g.FLIGHT_PLANE,17,18,70,Vector3(0,PI/2,0))
+			dart.basis=camera.basis*Basis(Vector3.BACK,-tangent.angle())*dart.basis
 			trails.volley(g,x,goal_y,spread,p,tangent)
 	trails.finish_frame()
 
@@ -393,9 +499,11 @@ func meadow_edges():
 
 func puzzle(g):
 	var u=g.finish_progress()
+	var board_center=g.gem_board().get_center()
+	var header_y=g.mage_header_center()
 	var cast_lift=smoothstep(.0,.45,u)
-	pose_at(hero,360,334+95*cast_lift,152,.67+g.fx.pop*.10+.33*cast_lift,.21)
-	prop("spellbook_open",360,301+sin(g.t*3)*6+72*cast_lift,271,100+35*cast_lift,24,73,Vector3(-1.0,.12,PI+.04))
+	pose_at(hero,360,header_y+85+95*cast_lift,152,.67+g.fx.pop*.10+.33*cast_lift,.21)
+	prop("spellbook_open",360,header_y+52+sin(g.t*3)*6+72*cast_lift,271,100+35*cast_lift,24,73,Vector3(-1.0,.12,PI+.04))
 	if g.result>=0:
 		for i in g.matched_gems.size():
 			var gem=g.matched_gems[i]
@@ -411,13 +519,9 @@ func puzzle(g):
 			var size=(28+132*power)*(.5 if g.result==0 else 1.0)
 			prop("jewel",p.x,p.y,461,size,size,size,Vector3(.4,u*8,.22),g.ELEMENT[g.player.e].lightened(.23))
 		if u>.26:
-			for side in [-1,1]:
-				for i in 3:
-					var x=360+side*(224+i*83)
-					prop("detail-crystal-large",x,1240+52*i-90*u,-261,136,397+i*51,96,Vector3(-.12,side*.8,-side*.28),Color("354c77"))
 			return
 	var drop=1150*smoothstep(0.0,.26,u)
-	prop("shape-cube-rounded",360,682+drop,-101,665,665,83,Vector3.ZERO,Color("15253d"))
+	prop("shape-cube-rounded",board_center.x,board_center.y+drop,-101,665,665,83,Vector3.ZERO,Color("15253d"))
 	var group=g.matches()
 	for i in 36:
 		var p=g.gem_pos(i)+Vector2(0,drop)
@@ -428,10 +532,7 @@ func puzzle(g):
 	if g.picked>=0 and g.result<0:
 		jewel(g.pointer.x,g.pointer.y,168,96,g.gems[g.picked],g.t*2,g.GEM)
 	for side in [-1,1]:
-		for i in 3:
-			var x=360+side*(145+i*71)
-			prop("detail-crystal-large",x,1080+i*24,-46,80,111+40*cos(i),83,Vector3(-.12,side*.8,.24*side),Color("465b90"))
-		prop("star",360+side*119,245+sin(g.t*2)*9,0,45,45,24,Vector3(0,g.t,.13*side))
+		prop("star",360+side*119,header_y-4+sin(g.t*2)*9,0,45,45,24,Vector3(0,g.t,.13*side))
 
 func healing(g):
 	pose_at(hero,252,803,125,.91,.51)
@@ -439,15 +540,11 @@ func healing(g):
 	for slot in 2:
 		prop("shape-cylinder",252+227*slot,807,-36,188,24,172,Vector3(.24,0,0),Color("287784"))
 	var u=g.finish_progress()
-	var beat=pow(maxf(0,cos((g.t-1)*TAU*2)),5)
+	var beat=pow(maxf(0,cos((g.t-g.beat_time(g.next_beat))*TAU*2.0*g.healer_tempo())),5)
 	var size=63+beat*15+g.fx.pop*60
 	var heart_pos=Vector2(360,637+sin(g.t*4)*6).lerp(Vector2(479,565),smoothstep(.0,.70,u))
 	size+=48*sin(u*PI)
 	prop("heart",heart_pos.x,heart_pos.y,308,size,size*.92,33,Vector3(.06,.28*sin(g.t*3),.08),Color("ff796e"))
-	for i in 12:
-		var x=34+fposmod(197*i,655)
-		var y=163+fposmod(279*i-g.t*28,1220)
-		prop("heart",x,y,-154,49,45,28,Vector3(-.14,g.t*.7+i,.25*sin(i)),Color("215464"))
 	for i in g.GOALS[5].back():
 		var color=Color("72f3be") if i in g.fx.beats else (Color("f56a79") if i<g.next_beat else Color("497784"))
 		var extra=48*g.fx.pop if not g.fx.beats.is_empty() and i==g.fx.beats.back() else 0.0

@@ -112,7 +112,7 @@ func build(b):
 	overlay=null
 	origin=Vector3.ZERO
 	kit.light(self,true).light_energy=.50
-	flat(3,-0.22,5*Z,8,12*Z,"50886b")
+	flat(3,-0.22,(b.ROWS-1)*.5*Z,8,(b.ROWS+1)*Z,"50886b")
 	for p in data.tiles:
 		ground(p,data.tiles[p])
 	finish(self)
@@ -146,7 +146,8 @@ func sync():
 		var a=actors[i]
 		a[0].visible=u.hp>0
 		a[0].position=point(u.p)
-		a[1].scale=Vector3.ONE*[.325,.295,.34,.35,.31,.34][u.k]*(.90 if u.spent else 1.0)
+		a[1].scale=Vector3.ONE*[.325,.295,.34,.35,.31,.34][u.k]
+		a[1].set_spent(u.spent)
 
 func ranges(moves,attack,healing=false,danger={}):
 	if is_instance_valid(overlay):

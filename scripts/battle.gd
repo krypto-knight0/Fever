@@ -1,17 +1,18 @@
 extends RefCounted
 
 const W = 7
-const H = 11
+const ROWS = 13
 const CLASSES = ["Infantry","Cavalier","Flier","Archer","Mage","Healer"]
 const ELEMENTS = ["Fire","Water","Thunder"]
 const TERRAIN = ["Grass","Forest","Mountain","Water","Bridge"]
 const DEF = [0,2,3,0,0]
-const MOVE = [3,4,3,3,2,3]
+const MOVE = [2,3,2,2,2,2]
 const MIN = [1,1,1,2,1,1]
 const MAX = [1,1,1,3,2,2]
 const STATS = [[28,13,3,8,5,6],[26,14,3,7,4,5],[24,12,4,7,5,8],[22,13,3,4,5,7],[21,4,15,3,8,6],[23,4,13,5,8,8]]
-const START = [Vector2i(3,7),Vector2i(1,8),Vector2i(5,8),Vector2i(3,9)]
-const FOES = [Vector2i(3,4),Vector2i(1,2),Vector2i(5,2),Vector2i(3,1)]
+const CENTER_ROW = ROWS >> 1
+const START = [Vector2i(3,CENTER_ROW+2),Vector2i(1,CENTER_ROW+3),Vector2i(5,CENTER_ROW+3),Vector2i(3,CENTER_ROW+4)]
+const FOES = [Vector2i(3,CENTER_ROW-1),Vector2i(1,CENTER_ROW-3),Vector2i(5,CENTER_ROW-3),Vector2i(3,CENTER_ROW-4)]
 const DIR = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]
 const NONE = Vector2i(-1,-1)
 const MULT = [0.0,0.5,1.0,1.5]
@@ -22,7 +23,7 @@ var round_no = 1
 var rng = RandomNumberGenerator.new()
 
 func inside(p):
-	return p.x >= 0 and p.x < W and p.y >= 0 and p.y < H
+	return p.x >= 0 and p.x < W and p.y >= 0 and p.y < ROWS
 
 func at(p):
 	for u in units:
@@ -47,7 +48,9 @@ func setup(board_seed, roster, elements):
 		units.append(make_unit(enemy_class, 2 if i==0 else rng.randi_range(0,2), FOES[i], true))
 	for attempt in 40:
 		tiles.clear()
-		for y in H:
+		# Keep seeded terrain around its landmarks when centering the layout.
+		for row in ROWS:
+			var y=(row+1)%ROWS
 			for x in W:
 				var p = Vector2i(x,y)
 				var t = rng.randf()
@@ -55,7 +58,7 @@ func setup(board_seed, roster, elements):
 				match layout:
 					0:
 						kind = 2 if t<0.08 else (1 if t<0.33 else 0)
-						if y==5:
+						if y==CENTER_ROW:
 							kind = 4 if x==3 or (x==1 and board_seed>0) else 3
 						elif x==3:
 							kind = 0
@@ -64,17 +67,15 @@ func setup(board_seed, roster, elements):
 					2:
 						kind = 2 if (x in [1,2,4,5] and t<0.42) else (1 if t>0.83 else 0)
 					3:
-						kind = 3 if (p in [Vector2i(0,4),Vector2i(1,4),Vector2i(6,6),Vector2i(5,6)]) else (1 if t<0.14 else 0)
-				if p in START or p in FOES or (x==3 and y!=5):
+						kind = 3 if ((y==CENTER_ROW-1 and x<=1) or (y==CENTER_ROW+1 and x>=W-2)) else (1 if t<0.14 else 0)
+				if p in START or p in FOES or (x==3 and kind!=4):
 					kind = 0
-				if x==3 and y==5 and kind!=4:
-					kind=0
 				tiles[p] = kind
 		if connected():
 			return
-	for p in tiles:
-		if p.y in [1,2,4,7,8,9]:
-			tiles[p]=0
+	for spawn in START+FOES:
+		for x in W:
+			tiles[Vector2i(x,spawn.y)]=0
 
 func connected():
 	var todo=[START[0]]
@@ -100,7 +101,7 @@ func cost(k,t):
 		return 999
 	if k==1 and t==1:
 		return 3
-	return [1,2,3,999,1][t]
+	return [1,2,2,999,1][t]
 
 func paths(u,limit=-1):
 	if limit==-1:
@@ -143,13 +144,16 @@ func triangle(u,v):
 		return 0
 	return 1 if (u.e+2)%3==v.e else -1
 
+func terrain_defense(unit):
+	return 0 if unit.k==2 else DEF[tiles[unit.p]]
+
 func power(u,v,grade=2):
 	if grade==0:
 		return 0
 	if u.k==5:
 		return mini(v.s[0]-v.hp,roundi((u.s[2]-2)*MULT[grade]))
 	var magic=u.k==4
-	var cover=0 if v.k==2 else DEF[tiles[v.p]]
+	var cover=terrain_defense(v)
 	var base=maxi(2,u.s[2 if magic else 1]-v.s[4 if magic else 3]-cover)
 	return maxi(1,roundi(base*(1+triangle(u,v)*0.25)*MULT[grade]))
 

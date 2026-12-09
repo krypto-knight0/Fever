@@ -6,6 +6,9 @@ const WHITE=Color("fffce4")
 const DEPTH=2.18
 var ribbon=ImmediateMesh.new()
 var active=false
+var hoof_samples=[]
+var hoof_distance=0.0
+var hoof_time=0.0
 
 func _ready():
 	mesh=ribbon
@@ -32,12 +35,53 @@ func strip(a,b,ra,rb,ca,cb):
 	vertex(a+ra,ca)
 	vertex(b+rb,cb)
 
+func reset_hooves():
+	hoof_samples.clear()
+	hoof_distance=0.0
+	hoof_time=0.0
+	ribbon.clear_surfaces()
+	active=false
+
+func draw_hooves(g,feet):
+	var now=g.fx.clock
+	var tier=g.current_grade()
+	var tint=g.RESULT_COLORS[tier]
+	var dt=now-hoof_time
+	if dt>0:
+		hoof_distance+=dt*(440+105*tier)
+		hoof_samples.append([feet,now,hoof_distance])
+		hoof_time=now
+	while not hoof_samples.is_empty() and now-hoof_samples.front()[1]>.43:
+		hoof_samples.pop_front()
+	ribbon.clear_surfaces()
+	active=false
+	for side in 2:
+		for layer in 2:
+			var previous=Vector2.ZERO
+			var radius=Vector2.ZERO
+			var color=Color.TRANSPARENT
+			for i in hoof_samples.size():
+				var sample=hoof_samples[i]
+				var u=clampf(1.0-(now-sample[1])/.43,0,1)
+				var p=sample[0][side]+Vector2.DOWN*(hoof_distance-sample[2])
+				var across=Vector2.RIGHT if i==0 else previous.direction_to(p).orthogonal()
+				if across.x<0: across=-across
+				var width=(14+6*tier)*sqrt(u)*(1.0 if layer==0 else .37)
+				var edge=across*width
+				var ink=Color(tint if layer==0 else tint.lightened(.58),u*(.73 if layer==0 else .95))
+				if i>0: strip(previous,p,radius,edge,color,ink)
+				previous=p
+				radius=edge
+				color=ink
+	finish_frame()
+
 func begin_frame(g):
 	ribbon.clear_surfaces()
 	active=false
 	var history=g.fx.history
 	if history.size()<2: return
-	var tint=g.ELEMENT[g.player.e].lightened(.21)
+	var tier=g.current_grade()
+	var tint=g.RESULT_COLORS[tier]
 	var centers=PackedVector2Array()
 	for i in history.size():
 		var p=history[i][0]
@@ -49,7 +93,7 @@ func begin_frame(g):
 		var radius=Vector2.ZERO
 		var color=Color.TRANSPARENT
 		var base=[tint,tint.lightened(.12),WHITE][layer]
-		var width=[27,16,6][layer]*(1+.21*g.fx.action/.18)
+		var width=[23,14,5][layer]*(1.0+.32*tier)*(1+.21*g.fx.action/.18)
 		for i in centers.size():
 			var u=1.0-history[i][1]/.34
 			var r=Vector2(0,width*sqrt(u))
