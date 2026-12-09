@@ -1,0 +1,53 @@
+# Godot's local cache and generated export files. Keep .import and .uid sidecars.
+.godot/
+.import/
+.mono/
+/android/build/
+/build/
+/dist/
+/exports/
+*.exe
+*.pck
+*.apk
+*.aab
+*.idsig
+*.tmp
+
+# Credentials and machine-specific settings
+export_credentials.cfg
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+local.properties
+.env
+.env.*
+!.env.example
+
+# Full source kits, local tools and recordings
+/.tools/
+/assets/
+/screenshots/
+*.log
+
+# Godot extracts these textures from the embedded KayKit character models.
+# Keep the separate PNG textures and .bin buffers referenced by the glTF props.
+/art/kay/Barbarian_barbarian_texture.png*
+/art/kay/Knight_knight_texture.png*
+/art/kay/Mage_mage_texture.png*
+/art/kay/Ranger_ranger_texture.png*
+/art/kay/Rogue_rogue_texture.png*
+/art/kay/Rogue_Hooded_rogue_texture.png*
+/art/kay/Skeleton_*_skeleton_texture.png*
+
+# Local editors and operating systems
+.vscode/
+.idea/
+.vs/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
