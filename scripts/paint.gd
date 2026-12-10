@@ -88,6 +88,13 @@ func icon(id,x,y,s=1.0,col=INK):
 		"next":
 			for j in [-10,8]:
 				stroke([Vector2(j-6,-13),Vector2(j+6,0),Vector2(j-6,13)],col,4.5)
+		"gear":
+			for i in 8:
+				var along=Vector2.RIGHT.rotated(i*TAU/8)
+				stroke([along*13,along*20],col,6)
+			var ring=[]
+			for i in 17: ring.append(Vector2.RIGHT.rotated(i*TAU/16)*12)
+			stroke(ring,col,5)
 		"menu":
 			for i in [-1,0,1]:
 				stroke([Vector2(-16,i*12),Vector2(16,i*12)],col,4)

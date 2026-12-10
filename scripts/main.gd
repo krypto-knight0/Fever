@@ -6,6 +6,10 @@ const World=preload("res://scripts/models.gd")
 const Sound=preload("res://scripts/sound.gd")
 const Arcade=preload("res://scripts/arcade.gd")
 const StrikeFX=preload("res://scripts/combat_fx.gd")
+const Settings=preload("res://scripts/settings.gd")
+# The key of the slider under the finger, or empty.
+var sliding=""
+var fps_label=Label.new()
 var strike_fx
 var b=Rules.new()
 var world=World.new()
@@ -78,6 +82,8 @@ var wait_time=-1.0
 var drag_unit=null
 
 func _ready():
+	Settings.load_saved()
+	get_viewport().msaa_3d=Settings.msaa()
 	banner_font.base_font=font
 	banner_font.variation_embolden=.85
 	add_child(world)
@@ -89,6 +95,17 @@ func _ready():
 	arcade.sound.connect(audio.fx)
 	arcade.cue.connect(audio.fx)
 	arcade.on_beat_start.connect(audio.sync_beat)
+	var fps_look=LabelSettings.new()
+	fps_look.font=font
+	fps_look.font_size=24
+	fps_look.font_color=Color.WHITE
+	fps_look.outline_size=7
+	fps_look.outline_color=Color.BLACK
+	fps_label.label_settings=fps_look
+	fps_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	fps_label.size=Vector2(200,36)
+	# Last among the children, so it shows over the minigames too.
+	add_child(fps_label)
 	get_window().size_changed.connect(fit_layout,CONNECT_DEFERRED)
 	new_game()
 	if OS.has_feature("editor") and "--gallery" in OS.get_cmdline_user_args():
@@ -116,6 +133,7 @@ func fit_layout():
 	position.y=frame.y
 	safe_bottom=frame.z
 	bottom_extra=height-frame.y-frame.z-1400
+	fps_label.position=Vector2(710-fps_label.size.x,1250+bottom_extra-fps_label.size.y-4)
 	var available=height-frame.y-frame.z-150.0-CARD_HEIGHT
 	card_top=clampf((available-100.0*Rules.ROWS)*.5,10.0,24.0)
 	tile_size=minf(100.0,(available-card_top)/Rules.ROWS)
@@ -147,7 +165,15 @@ func new_game():
 	floaters.clear()
 	tip=""
 	inspecting=Rules.NONE
-	select(b.units[0])
+	# The player picks their first unit.
+	actor=null
+	wait_unit=null
+	origin=Rules.NONE
+	planned_path=[]
+	target=null
+	preview=2
+	paths.clear()
+	refresh()
 	start_turn(false)
 
 func select(u):
@@ -519,7 +545,7 @@ func commit():
 		state="arcade"
 		audio.fx("go")
 		audio.arcade=true
-		arcade.start(actor,target,false,true,4 if actor.k==5 and target.foe!=actor.foe else actor.k)
+		arcade.start(actor,target,false,true,Arcade.pick_game(4 if actor.k==5 and target.foe!=actor.foe else actor.k))
 		return
 	actor.spent=true
 	world.character(actor).acknowledge(true)
@@ -709,6 +735,61 @@ func open_menu():
 	audio.fx("select")
 
 const PRACTICE_BUTTON=Rect2(330,349,204,74)
+const GAME_MODE_BUTTON=Rect2(246,349,74,74)
+const SETTINGS_BUTTON=Rect2(107,858,506,79)
+const SETTINGS_PANEL=Rect2(55,220,610,948)
+const SETTINGS_TOP=330
+const SLIDER_ROWS={"music":["Music",Rect2(107,340,242,100)],"effects":["Sound",Rect2(371,340,242,100)],"grass":["Grass density",Rect2(107,596,506,100)]}
+const PLAY_ROWS=[["Tap to start minigames","tap_to_start"],["Show frame rate","fps"]]
+const EFFECT_ROWS=[["Blur effects","blur"],["Real-time shadows","shadows"],["Smooth edges","smooth"],["Cloud shade","clouds"],["Particles and trails","particles"],["Battle map effects","map_fx"]]
+
+func slider_track(key):
+	var row=SLIDER_ROWS[key][1]
+	return Rect2(row.position.x+30,row.position.y+70,row.size.x-60,10)
+
+# The upper part of a slider's row is its label, so a stray tap there changes nothing.
+func slider_at(pos):
+	for key in SLIDER_ROWS:
+		var row=SLIDER_ROWS[key][1]
+		if row.has_point(pos) and pos.y>=row.position.y+36: return key
+	return ""
+
+func play_row(i):
+	return Rect2(107,448+74*i,506,66)
+
+func effect_row(i):
+	return Rect2(107,704+74*i,506,66)
+
+func apply_settings():
+	Settings.save()
+	get_viewport().msaa_3d=Settings.msaa()
+	world.apply_settings()
+
+func flip_setting(key):
+	Settings.values[key]=not Settings.values[key]
+	apply_settings()
+	audio.fx("select")
+
+func settings_input(pos):
+	for i in PLAY_ROWS.size():
+		if play_row(i).has_point(pos):
+			flip_setting(PLAY_ROWS[i][1])
+			return
+	for i in EFFECT_ROWS.size():
+		if effect_row(i).has_point(pos):
+			flip_setting(EFFECT_ROWS[i][1])
+			return
+	for key in SLIDER_ROWS:
+		if SLIDER_ROWS[key][1].has_point(pos): return
+	if pos.y<SETTINGS_TOP or not SETTINGS_PANEL.has_point(pos):
+		state="menu"
+		audio.fx("select")
+
+func slide_setting(x):
+	var track=slider_track(sliding)
+	var before=Settings.values[sliding]
+	Settings.set_slider(sliding,(x-track.position.x)/track.size.x)
+	if sliding=="grass" and Settings.values.grass!=before: world.apply_settings()
 
 func practice_card(k):
 	return Rect2(95+(k%2)*273,448+floori(k/2.0)*202,257,184)
@@ -727,7 +808,7 @@ func practice_input(pos):
 			state="arcade"
 			audio.arcade=true
 			audio.fx("go")
-			arcade.start(trainee,partner,true)
+			arcade.start(trainee,partner,true,false,Arcade.pick_game(k))
 			return
 	if pos.y<430 or not Rect2(55,320,610,790).has_point(pos):
 		state="menu"
@@ -737,8 +818,16 @@ func battle_button(i):
 	return Rect2(98+178*i,964,168,95)
 
 func menu_input(pos):
+	if GAME_MODE_BUTTON.has_point(pos):
+		Arcade.cycle_game_mode()
+		audio.fx("step")
+		return
 	if PRACTICE_BUTTON.has_point(pos):
 		state="practice"
+		audio.fx("select")
+		return
+	if SETTINGS_BUTTON.has_point(pos):
+		state="settings"
 		audio.fx("select")
 		return
 	if pos.y<320 or pos.y>1110 or pos.x<55 or pos.x>665 or (pos.y<430 and pos.x>540):
@@ -753,12 +842,6 @@ func menu_input(pos):
 				draft_e[i]%=b.element_count(draft[i])
 			audio.fx("step")
 			return
-	if pos.y>854 and pos.y<945:
-		if pos.x<360:
-			audio.music_on=not audio.music_on
-		else:
-			audio.sound_on=not audio.sound_on
-		audio.fx("select")
 	for i in 3:
 		if not battle_button(i).has_point(pos): continue
 		if i==0 and board_seed==0: return
@@ -786,6 +869,9 @@ func tap(pos):
 		return
 	if state=="practice":
 		practice_input(pos)
+		return
+	if state=="settings":
+		settings_input(pos)
 		return
 	if state=="menu":
 		menu_input(pos)
@@ -854,7 +940,7 @@ func _input(event):
 		if state=="play":
 			if inspecting!=Rules.NONE: clear_inspection()
 			else: cancel_preview()
-		elif state=="practice":
+		elif state in ["practice","settings"]:
 			state="menu"
 		elif state=="menu":
 			state=menu_return
@@ -877,7 +963,10 @@ func _input(event):
 			if state=="moving" and walk_step and outside_plan:
 				walk_step.kill()
 				walk_step_ended.emit(false)
-			ignores_release=state not in ["play","confirm","menu","practice","over"]
+			ignores_release=state not in ["play","confirm","menu","practice","settings","over"]
+			if state=="settings":
+				sliding=slider_at(pressed)
+				if sliding: slide_setting(pressed.x)
 			if state=="play" and b.inside(p):
 				if outside_plan: cancel_preview()
 				if can_target and u.foe:
@@ -899,6 +988,11 @@ func _input(event):
 			if not pointer_down:
 				return
 			pointer_down=false
+			if sliding:
+				sliding=""
+				Settings.save()
+				audio.fx("step")
+				return
 			if pressed_enemy:
 				var p=cell(event.position)
 				if p!=pressed_enemy.p:
@@ -926,6 +1020,8 @@ func _input(event):
 			browsing=false
 			drag_unit=null
 			hover=Rules.NONE
+	elif event is InputEventMouseMotion and sliding:
+		slide_setting(event.position.x)
 	elif event is InputEventMouseMotion and pointer_down and pressed_enemy:
 		var p=cell(event.position)
 		if p!=pressed_enemy.p and not paths.has(p) and best_attack(b.at(p))==Rules.NONE:
@@ -955,7 +1051,9 @@ func _input(event):
 
 func _process(dt):
 	ticks+=dt
-	var tempo=arcade.healer_tempo() if state=="arcade" and arcade.k==5 and arcade.started else 1.0
+	fps_label.visible=Settings.values.fps
+	if fps_label.visible: fps_label.text=str(roundi(Engine.get_frames_per_second()))+" FPS"
+	var tempo=arcade.music_tempo() if state=="arcade" else 1.0
 	if not is_equal_approx(audio.tracks[1].pitch_scale,tempo): audio.tracks[1].pitch_scale=tempo
 	if state=="arcade":
 		if arcade.entering:
@@ -1088,8 +1186,25 @@ func hud():
 			col=MILK
 		icon(["undo","eye","check" if action else "next","menu"][i],x,1320+bottom_extra,1.16,col)
 
+# Which of a class's minigames to play: a die for random, or a fixed choice.
+func draw_game_mode_button():
+	var area=GAME_MODE_BUTTON
+	var c=area.get_center()
+	box(area.position.x,area.position.y,area.size.x,area.size.y,Color("e2eadf"),22)
+	if Arcade.game_mode()==0:
+		box(c.x-21,c.y-21,42,42,INK,10)
+		for pip in [Vector2(-10,-10),Vector2(10,-10),Vector2(0,0),Vector2(-10,10),Vector2(10,10)]:
+			disk(c.x+pip.x,c.y+pip.y,4,MILK)
+	else:
+		disk(c.x,c.y,25,INK)
+		text_at(Arcade.game_mode(),c.x,c.y-1,32,MILK)
+
 func draw_menu():
 	box(0,-position.y,720,1400+bottom_extra+position.y+safe_bottom,Color("112d44ad"))
+	if state=="settings":
+		box(SETTINGS_PANEL.position.x,SETTINGS_PANEL.position.y,SETTINGS_PANEL.size.x,SETTINGS_PANEL.size.y,MILK,43)
+		draw_settings()
+		return
 	box(55,320,610,790,MILK,43)
 	if state=="practice":
 		icon("back",126,385,1.14,INK)
@@ -1102,6 +1217,7 @@ func draw_menu():
 			text_at(Rules.CLASSES[k],c.x,c.y+51,27)
 		return
 	text_at("Squad",107,386,40,INK,1)
+	draw_game_mode_button()
 	box(330,349,204,74,Color("d2f1e3"),22)
 	shape([Vector2(354,371),Vector2(354,401),Vector2(377,386)],INK)
 	text_at("Practice",448,386,26,INK)
@@ -1114,19 +1230,46 @@ func draw_menu():
 		text_at("›",475,y-3,38,DIM)
 		box(517,y-38,87,76,ELEMENT[draft_e[i]].lightened(.75),19)
 		icon(str(draft_e[i]),560,y,1.05,ELEMENT[draft_e[i]])
-	for j in 2:
-		var enabled=audio.music_on if j==0 else audio.sound_on
-		var x=107+263*j
-		box(x,858,242,79,Color("e2eadf"),20)
-		text_at("Music" if j==0 else "Effects",x+23,896,25,INK,1)
-		box(x+142,876,77,42,MINT if enabled else DIM,23)
-		disk(x+(198 if enabled else 163),897,16,MILK)
+	box(107,858,506,79,Color("e2eadf"),20)
+	icon("gear",147,897,.8,INK)
+	text_at("Settings",183,896,25,INK,1)
+	text_at("›",583,893,38,DIM)
 	for i in 3:
 		var button=battle_button(i)
 		var muted=i==0 and board_seed==0
 		box(button.position.x,button.position.y,button.size.x,button.size.y,Color("e4ebe4") if muted else (MINT if i==2 else INK),23)
 		var p=button.get_center()
 		text_at(["Previous","Replay","Next"][i],p.x,p.y,26,Color("879c9e") if muted else (INK if i==2 else MILK))
+
+func draw_switch(row,label,enabled):
+	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
+	var middle=row.get_center().y
+	text_at(label,row.position.x+23,middle-1,25,INK,1)
+	var x=row.end.x-100
+	box(x,middle-21,77,42,MINT if enabled else DIM,23)
+	disk(x+(56 if enabled else 21),middle,16,MILK)
+
+func draw_slider(key):
+	var row=SLIDER_ROWS[key][1]
+	var share=Settings.values[key]
+	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
+	text_at(SLIDER_ROWS[key][0],row.position.x+23,row.position.y+32,25,INK,1)
+	text_at("Off" if share==0 else str(roundi(share*100))+"%",row.end.x-23,row.position.y+32,25,INK,-1)
+	var track=slider_track(key)
+	box(track.position.x,track.position.y,track.size.x,track.size.y,DIM,5)
+	box(track.position.x,track.position.y,track.size.x*share,track.size.y,MINT,5)
+	var knob=track.position.x+track.size.x*share
+	disk(knob,track.get_center().y,20,INK)
+	disk(knob,track.get_center().y,15,MILK)
+
+func draw_settings():
+	icon("back",126,275,1.14,INK)
+	text_at("Settings",192,275,40,INK,1)
+	for key in SLIDER_ROWS: draw_slider(key)
+	for i in PLAY_ROWS.size():
+		draw_switch(play_row(i),PLAY_ROWS[i][0],Settings.values[PLAY_ROWS[i][1]])
+	for i in EFFECT_ROWS.size():
+		draw_switch(effect_row(i),EFFECT_ROWS[i][0],Settings.values[EFFECT_ROWS[i][1]])
 
 func route_arrow(cells,color,offset=0.0):
 	if cells.size()<2: return
@@ -1156,7 +1299,7 @@ func _draw():
 	if state=="arcade" and not arcade.entering:
 		return
 	var arrows=[]
-	if arcade.entering or state in ["play","confirm"] or (state=="moving" and actor and not actor.foe) or (state in ["menu","practice"] and menu_return=="play"):
+	if arcade.entering or state in ["play","confirm"] or (state=="moving" and actor and not actor.foe) or (state in ["menu","practice","settings"] and menu_return=="play"):
 		draw_ranges()
 	if state=="play" or arcade.entering:
 		if actor and inspecting==Rules.NONE:
@@ -1218,7 +1361,7 @@ func _draw():
 			text_at(label,a[0].x,a[0].y-47,24,a[2])
 	hud()
 	if state in ["play","enemy","moving","resolve"] and not undo_steps: draw_turn_banner()
-	if state in ["menu","practice"]:
+	if state in ["menu","practice","settings"]:
 		draw_menu()
 	if state=="confirm" or state=="over":
 		box(0,-position.y,720,1400+bottom_extra+position.y+safe_bottom,Color("102f45a8"))
@@ -1242,8 +1385,13 @@ func _draw():
 
 	if undo_steps: draw_undo()
 
+# Streaks thin out toward the screen edges, whatever the banner's slide offset.
+func turn_edge_fade(x):
+	return 1.0-smoothstep(.40,1.0,absf(x-360.0)/360.0)
+
 func draw_turn_streaks(y,elapsed,accent,dark,alpha):
-	box(0,y-BANNER_HEIGHT*.5,720,BANNER_HEIGHT,Color(dark,alpha*.60))
+	# Solid, so the map can't show through. Only the fade in and out is see-through.
+	box(0,y-BANNER_HEIGHT*.5,720,BANNER_HEIGHT,Color(dark,alpha))
 	for lane in 8:
 		var seed=lane*7
 		var length=60.0+(seed%5)*19
@@ -1257,14 +1405,18 @@ func draw_turn_streaks(y,elapsed,accent,dark,alpha):
 		var head=Color(color,alpha*(.72+.11*(seed%3)))
 		for copy in ceili((720.0+length)/spacing):
 			var x=phase+copy*spacing
+			var fade=turn_edge_fade(x)
+			if fade<.01: continue
+			var lit=Color(head,head.a*fade)
 			var points=PackedVector2Array([
 				Vector2(x-length,height),Vector2(x-6,height-half_width),
 				Vector2(x,height),Vector2(x-6,height+half_width)])
-			draw_polygon(points,PackedColorArray([tail,head,head,head]))
+			draw_polygon(points,PackedColorArray([tail,lit,lit,lit]))
 
+# t runs from the solid core at 0 to the banner's end at 1.
 func turn_checker_color(dark,accent,alpha,t,lit):
-	var contrast=smoothstep(0.0,.50,t)
-	var opacity=.97*(1.0-smoothstep(.26,1.0,t))
+	var contrast=smoothstep(0.0,.30,t)
+	var opacity=.97*(1.0-pow(t,1.6))
 	var tint=dark.lerp(accent,.42*contrast) if lit else dark
 	return Color(tint,alpha*opacity*(1.0 if lit else 1.0-.77*contrast))
 
@@ -1274,16 +1426,18 @@ func draw_turn_gradient(x0,x1,y,h,inner,outer):
 
 func draw_turn_panel(c,dark,accent,alpha):
 	const ROWS=6
-	const COLUMNS=7
 	var cell_size=BANNER_HEIGHT/ROWS
-	var half_core=182.0
+	var half_core=146.0
+	# At rest the fade ends exactly on the screen edge.
+	var reach=360.0-half_core
+	var columns=ceili(reach/cell_size)
 	var top=c.y-BANNER_HEIGHT*.5
 	box(c.x-half_core,top,2*half_core,BANNER_HEIGHT,Color(dark,alpha*.97))
-	for column in COLUMNS:
+	for column in columns:
 		for row in ROWS:
 			var lit=(row+column)%2==0
-			var inner=turn_checker_color(dark,accent,alpha,float(column)/COLUMNS,lit)
-			var outer=turn_checker_color(dark,accent,alpha,float(column+1)/COLUMNS,lit)
+			var inner=turn_checker_color(dark,accent,alpha,column*cell_size/reach,lit)
+			var outer=turn_checker_color(dark,accent,alpha,minf(1.0,(column+1)*cell_size/reach),lit)
 			for side in [-1,1]:
 				var x=c.x+side*(half_core+column*cell_size)
 				draw_turn_gradient(x,x+side*cell_size,top+row*cell_size,cell_size,inner,outer)
@@ -1292,7 +1446,7 @@ func draw_turn_panel(c,dark,accent,alpha):
 		box(c.x-half_core,y,2*half_core,3,rim)
 		for side in [-1,1]:
 			var x=c.x+side*half_core
-			draw_turn_gradient(x,x+side*COLUMNS*cell_size,y,3,rim,Color(accent,0))
+			draw_turn_gradient(x,x+side*reach,y,3,rim,Color(accent,0))
 
 func draw_turn_banner():
 	var age=(ticks-banner_started)/BANNER_LENGTH
@@ -1352,7 +1506,7 @@ func gallery():
 		if i==1:
 			arcade.t=1.43
 		if i==2:
-			arcade.vy=-240
+			arcade.active.vy=-240
 		await snap("motion"+str(i))
 		arcade.hide()
 	state="play"

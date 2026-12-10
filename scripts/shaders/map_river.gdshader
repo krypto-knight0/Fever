@@ -2,6 +2,7 @@ shader_type spatial;
 #include "res://scripts/shaders/map_daylight.gdshaderinc"
 
 uniform sampler2D palette : source_color, filter_nearest;
+uniform bool animated = true;
 varying vec2 stream;
 varying float water;
 varying float row;
@@ -23,7 +24,7 @@ void vertex() {
 
 void fragment() {
 	vec3 base = texture(palette, UV).rgb;
-	if (water > 0.5) {
+	if (animated && water > 0.5) {
 		float downstream = stream.x - TIME * 0.45;
 		float across = stream.y + 0.065 * sin(downstream * 2.6 + row)
 			+ 0.029 * sin(downstream * 5.3 - stream.y * 2.0 + row);

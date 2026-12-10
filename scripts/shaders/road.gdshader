@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
+#include "res://scripts/shaders/map_daylight.gdshaderinc"
 
 // The crest hides the far slope. Invert road_surface() for the visible
 // slope and share road_depth() with the roadside models and lane markers.
@@ -20,7 +21,8 @@ void fragment() {
 	float aa = max(fwidth(lane), .004);
 	float travel = q - scroll;
 	float band = .5 + .5 * cos(travel * 18.85);
-	vec3 turf = mix(vec3(.49,.77,.33),vec3(.52,.79,.35),band);
+	vec2 field = vec2(3.0 + x / w * 0.55, q * 4.3);
+	vec3 turf = field_turf(vec2(field.x, travel * 4.3));
 	vec3 sand = mix(vec3(.88,.57,.34), vec3(.93,.65,.40),clamp(1.5-lane,0.,1.));
 	float dust = smoothstep(.17,.30,abs(fract(lane+.5)-.5));
 	sand -= vec3(.031,.032,.019)*dust;
@@ -33,5 +35,5 @@ void fragment() {
 	float stripe = 1.0-smoothstep(.017-aa,.017+aa,abs(lane-.5));
 	track = mix(track,vec3(1.,.92,.71),stripe*(.34+.54*smoothstep(-.3,.3,cos(travel*31.416))));
 	vec3 col = mix(track,turf,smoothstep(1.55-aa,1.55+aa,lane));
-	ALBEDO = mix(col,vec3(.75,.87,.73),.40*(1.0-smoothstep(0.0,.35,q)));
+	ALBEDO = mix(field_light_at(col, field),vec3(.75,.87,.73),.40*(1.0-smoothstep(0.0,.35,q)));
 }

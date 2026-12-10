@@ -64,6 +64,8 @@ func setup(kind,enemy,element):
 	player.add_animation_library("",animations())
 	var right=(UNDEAD_GEAR if foe else GEAR)[k]
 	if right: weapon=attach("handslot.r",right)
+	# Turn the axe on its haft, so the edge rather than the poll leads each swing.
+	if k==0 and not foe: weapon.rotation.y=PI
 	if k==1:
 		attach("handslot.l","Skeleton_Shield_Small_A" if foe else "shield_badge")
 		mount()

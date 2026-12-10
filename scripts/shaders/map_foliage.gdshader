@@ -3,13 +3,16 @@ shader_type spatial;
 
 uniform sampler2D palette : source_color, filter_nearest;
 uniform int plant = 0; // Tree, grass tuft, or flower cluster.
+uniform bool animated = true;
 
 void vertex() {
 	field_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	vec3 root = MODEL_MATRIX[3].xyz;
 	float breeze = TIME * 1.85 - dot(root.xz, vec2(1.1, 0.63));
 	float wind = sin(breeze) + 0.35 * sin(1.72 * breeze + root.z);
-	if (plant == 2) {
+	if (!animated) {
+		// Standing still at rest, rather than frozen partway through a gust.
+	} else if (plant == 2) {
 		// The Kenney mesh contains three blossoms. Each turns about its own stem.
 		vec2 pivot = vec2(-0.22, -0.10);
 		vec2 second = vec2(0.09, 0.215);

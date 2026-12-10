@@ -8,6 +8,8 @@ const TURF=preload("res://scripts/shaders/map_grass.gdshader")
 const FORTRESS=preload("res://scripts/shaders/map_fortress.gdshader")
 const PIECES=6
 const LEDGES=3
+const BARE_TURF=Vector3(.68,.79,.70)
+const Settings=preload("res://scripts/settings.gd")
 var materials={}
 var falls=[]
 
@@ -23,20 +25,35 @@ func field_material(shader: Shader, on_field: bool, palette: Texture2D=null, pla
 		material.shader=shader
 		if palette: material.set_shader_parameter("palette",palette)
 		material.set_shader_parameter("field_lighting",on_field)
+		material.set_shader_parameter("cloud_shade",Settings.values.clouds)
+		material.set_shader_parameter("animated",Settings.values.map_fx)
 		if shader==FOLIAGE: material.set_shader_parameter("plant",plant)
 		materials[key]=material
 	return materials[key]
 
-func daylight(time: float, center_z: float, sun: DirectionalLight3D):
+static func cloud_path(time: float, center_z: float) -> Vector2:
 	var pass_time=time/22.0
 	var pass_id=floorf(pass_time)
 	var x=lerpf(-9,15,fposmod(pass_time,1.0))
-	var z=center_z+sin(pass_id*2.4+.6)*center_z*.69+(x-3)*.27
-	var cloud=Vector2(x,z)
+	return Vector2(x,center_z+sin(pass_id*2.4+.6)*center_z*.69+(x-3)*.27)
+
+func apply_settings():
+	for key in materials:
+		materials[key].set_shader_parameter("cloud_shade",Settings.values.clouds)
+		materials[key].set_shader_parameter("animated",Settings.values.map_fx)
+		if key[0]==TURF:
+			materials[key].shader=TURF if Settings.values.grass>0 else GROUND
+			materials[key].set_shader_parameter("tint",BARE_TURF)
+
+func daylight(time: float, center_z: float, sun: DirectionalLight3D):
+	if not Settings.values.clouds:
+		sun.light_energy=Settings.sun_energy(.62)
+		return
+	var cloud=cloud_path(time,center_z)
 	for material in materials.values():
 		material.set_shader_parameter("cloud_center",cloud)
 	var distance_to_sun=((cloud-Vector2(3,center_z))/Vector2(5.5,5.0)).length()
-	sun.light_energy=lerpf(.47,.62,smoothstep(.15,1.4,distance_to_sun))
+	sun.light_energy=Settings.sun_energy(lerpf(.47,.62,smoothstep(.15,1.4,distance_to_sun)))
 
 # Locate the visible cliff face at both heights so each fall fits its rotated peak.
 func cliff_face(faces: PackedVector3Array, transform: Transform3D, x: float, y: float):
@@ -72,7 +89,7 @@ func add_cliff(peak: MeshInstance3D, p: Vector2i):
 			break
 
 func build_rockfalls(parent: Node3D):
-	if falls.is_empty(): return
+	if falls.is_empty(): return null
 	var material=ShaderMaterial.new()
 	material.shader=ROCKFALL
 	material.render_priority=-2
@@ -98,3 +115,4 @@ func build_rockfalls(parent: Node3D):
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(node)
 	falls.clear()
+	return node

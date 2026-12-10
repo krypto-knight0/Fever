@@ -1,6 +1,7 @@
 shader_type spatial;
 #include "res://scripts/shaders/map_daylight.gdshaderinc"
 uniform sampler2D palette : source_color, filter_nearest;
+uniform bool animated = true;
 varying vec3 local_position;
 varying float phase;
 
@@ -19,7 +20,7 @@ void fragment() {
 	float pane = float(abs(offset.x) < 0.09 && abs(offset.y) < 0.19 && abs(depth) < 0.042
 		&& UV.x > 0.25 && UV.x < 0.375 && UV.y > 0.80);
 	float pulse = 0.5 + 0.5 * sin(TIME * 1.65 + phase + 0.36 * sign(local_position.x));
-	float warmth = 0.42 + 0.58 * pulse;
+	float warmth = animated ? 0.42 + 0.58 * pulse : 0.0;
 	float core = 1.0 - smoothstep(0.08, 1.0, length(offset / vec2(0.085, 0.17)));
 	ALBEDO = field_light(stone);
 	EMISSION = warmth * (pane * (vec3(0.82, 0.45, 0.12) + core * vec3(0.18, 0.24, 0.14))

@@ -71,30 +71,10 @@ func fail(p):
 	burst(p,RED,12,.84)
 	wave(p,RED,113,.25,10)
 
-func scored(g,p):
-	pop=.22
-	if g.k in [4,5]:
-		ripples.push_front(Vector3(p.x,p.y,clock))
-		if ripples.size()>3: ripples.pop_back()
-	match g.k:
-		1:
-			burst(p+Vector2(0,53),GOLD,12,.9,"shard",Vector2(0,95))
-			wave(p+Vector2(0,37),WHITE,99,.28,7)
-		2:
-			burst(p-Vector2(37,0),WHITE,10,.61,"shard",Vector2(-265,0))
-			wave(p,g.ELEMENT[g.player.e].lightened(.63),86,.24,5)
-		3:
-			impact=.35
-			burst(p,GOLD,26,1.22)
-			wave(p,WHITE,152,.29,13)
-			wave(p,GOLD,168,.43,6,41)
-		4:
-			wave(p,MINT,120,.3,7)
-		5:
-			beats.append(g.next_beat-1)
-			for i in 6:
-				var d=Vector2.RIGHT.rotated(i*PI/3+clock)
-				burst(p+d*30,MINT,1,.22,"heart",d*116+Vector2(0,-91))
+# A pulse through the indoor games' tile backdrop.
+func ripple(p):
+	ripples.push_front(Vector3(p.x,p.y,clock))
+	if ripples.size()>3: ripples.pop_back()
 
 func ding():
 	promoted=.39
@@ -127,47 +107,6 @@ func fall_offset(i):
 	var u=drops[i][1]/.24
 	var distance=drops[i][0]
 	return -minf(90,32+distance*17)*pow(1-u,3)+sin(PI*u)*8
-
-func track(g,dt):
-	if g.k==3 and g.arrow_visible():
-		history.append([g.ball,0.0])
-	if g.k==2:
-		for pt in history: pt[0].x-=dt*(462+58*g.current_grade())
-		if dt>0: history.append([g.flier_position()+Vector2(-21,10),0.0])
-
-func draw_trail(g):
-	if history.size()<2 or g.k!=3: return
-	for i in range(1,history.size()):
-		var tail=g.LAUNCH.direction_to(g.aim)*lerpf(136.0,39.0,g.flight_progress)
-		var a=history[i-1][0]-tail
-		var b=history[i][0]-tail
-		var u=clampf(1.0-history[i][1]/.22,0,1)
-		if u<=0: continue
-		var c=GOLD
-		g.draw_line(a,b,Color(c,.67*u),u*14+1,true)
-		g.draw_line(a,b,Color(WHITE,.95*u),u*5+1,true)
-
-func draw_speed(g):
-	if not g.started or g.result>=0: return
-	if g.k==1:
-		# Radiate from the crest, leaving the central lanes unobstructed.
-		var origin=Vector2(360,g.ROAD_HORIZON)
-		for i in 24:
-			var phase=fposmod(g.t*(1.72+.19*(i%3))+i*.391,1)
-			var edge=Vector2(-86 if i%2 else 806,358+fposmod(i*311,1190))
-			var ray=edge-origin
-			var end=origin+ray*(.52+.54*phase*phase)
-			var width=1.4+2.8*phase
-			var side=ray.normalized().orthogonal()*width
-			g.shape([end-side,end+side,end-ray*(.09+.13*phase)],Color(WHITE,sin(phase*PI)*(.72 if g.normal_reached() else .46)))
-		return
-	if g.k!=2: return
-	var strength=.60+clampf(pop*3.5+action*2.8+promoted,0,1)*.4
-	for i in 14:
-		var q=fposmod(g.flight_scroll*2.8+i*.371,1)
-		var a=Vector2(790-q*970,213+fposmod(i*213,1010))
-		var b=a+Vector2(52+i%4*22,0)
-		g.draw_line(a,b,Color(WHITE,strength*.68*sin(q*PI)),2+i%4,true)
 
 func draw(g):
 	for w in waves:

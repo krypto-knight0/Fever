@@ -19,6 +19,9 @@ var kit=preload("res://scripts/kits.gd").new()
 var ambience=preload("res://scripts/map_ambience.gd").new()
 var camera
 var sun: DirectionalLight3D
+var grass_field=null
+var rockfalls=null
+const Settings=preload("res://scripts/settings.gd")
 var heal_effects: Node3D
 var sky_offset=0.0
 var overlay
@@ -124,9 +127,19 @@ func plant_grass(tiles: Dictionary):
 	var material=ambience.field_material(GrassField.BLADE_SHADER,data!=null)
 	field.plant(land,Z,data.rng.seed if data else 47,material)
 	add_child(field)
+	grass_field=field
+
+func apply_settings():
+	if not sun: return
+	sun.shadow_enabled=Settings.values.shadows
+	if grass_field: Settings.thin_grass(grass_field)
+	if rockfalls: rockfalls.visible=Settings.values.particles and Settings.values.map_fx
+	ambience.apply_settings()
+	ambience.daylight(sky_offset,(data.ROWS-1)*.5*Z,sun)
 
 func build(b):
 	data=b
+	grass_field=null
 	rng.seed=b.rng.seed+83
 	for child in get_children():
 		if child!=camera:
@@ -155,8 +168,8 @@ func build(b):
 	for p in scenery:
 		ground(p,scenery[p])
 	plant_grass(scenery)
-	ambience.build_rockfalls(self)
-	ambience.daylight(sky_offset,(b.ROWS-1)*.5*Z,sun)
+	rockfalls=ambience.build_rockfalls(self)
+	apply_settings()
 	finish(self).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var footprint=PlaneMesh.new()
 	footprint.size=Vector2(.64,.56)

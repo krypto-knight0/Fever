@@ -51,7 +51,7 @@ func combo(count,color):
 		emit_spark(tip,flare_strength)
 
 func emit_spark(p,strength):
-	if sparks.size()>=CAPACITY: return
+	if sparks.size()>=CAPACITY or not preload("res://scripts/settings.gd").values.particles: return
 	var angle=rng.randf_range(0,TAU)
 	var radial=Vector3(cos(angle),sin(angle),rng.randf_range(-.32,.32))
 	var life=rng.randf_range(.22,.40)

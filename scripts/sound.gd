@@ -1,7 +1,6 @@
 extends Node
 
-var music_on=true
-var sound_on=true
+const Settings=preload("res://scripts/settings.gd")
 var tracks=[]
 var effects={}
 var channels=[]
@@ -30,19 +29,19 @@ func _ready():
 		channels.append(player)
 
 func fx(id,pitch=1.0):
-	if not sound_on:
+	if Settings.values.effects<=0:
 		return
 	channel=(channel+1)%channels.size()
 	var player=channels[channel]
 	player.stream=effects[id]
-	player.volume_db=-6
+	player.volume_db=Settings.loudness(-6.0,Settings.values.effects)
 	player.pitch_scale=pitch
 	player.play()
 
 func _process(dt):
 	for i in tracks.size():
-		var audible=music_on and int(arcade)==i
-		tracks[i].volume_db=move_toward(tracks[i].volume_db,-9.0 if audible else -60.0,dt*90)
+		var level=Settings.loudness(-9.0,Settings.values.music) if int(arcade)==i else Settings.SILENCE
+		tracks[i].volume_db=move_toward(tracks[i].volume_db,level,dt*90)
 
 func _exit_tree():
 	for player in tracks+channels:

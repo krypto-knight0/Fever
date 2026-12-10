@@ -8,6 +8,16 @@ const BLADE_SCALE = 1.5
 const MAX_HEIGHT = 0.17 * BLADE_SCALE
 const BLADE_SHADER = preload("res://scripts/shaders/map_grass_blade.gdshader")
 
+# Blades go into the batch in this scattered order, so drawing only the first
+# ones thins the whole field evenly instead of emptying its far end.
+static func scatter_stride(count):
+	var stride=maxi(1,roundi(count*.618))
+	while count>1 and gcd(stride,count)!=1: stride+=1
+	return stride
+
+static func gcd(a,b):
+	return a if b==0 else gcd(b,a%b)
+
 # Three tapering sections share vertices so they bend as one ribbon.
 static func blade_mesh() -> ArrayMesh:
 	var points=PackedVector3Array()
@@ -41,7 +51,8 @@ func plant(tiles: Array, tile_depth: float, board_seed: int, material: ShaderMat
 	batch.mesh=blade_mesh()
 	batch.instance_count=tiles.size()*COLUMNS*ROWS
 	var rng=RandomNumberGenerator.new()
-	var index=0
+	var placed=0
+	var stride=scatter_stride(batch.instance_count)
 	for p in tiles:
 		rng.seed=hash(Vector3i(p.x,p.y,board_seed))
 		for row in ROWS:
@@ -52,9 +63,10 @@ func plant(tiles: Array, tile_depth: float, board_seed: int, material: ShaderMat
 				var width=rng.randf_range(0.041,0.069)*BLADE_SCALE
 				var height=rng.randf_range(0.115*BLADE_SCALE,MAX_HEIGHT)
 				var axes=Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(width,height,width))
+				var index=placed*stride%batch.instance_count
 				batch.set_instance_transform(index,Transform3D(axes,root))
 				batch.set_instance_custom_data(index,Color(rng.randf(),rng.randf(),rng.randf(),1))
-				index+=1
+				placed+=1
 	multimesh=batch
 	material_override=material
 	cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

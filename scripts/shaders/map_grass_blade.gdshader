@@ -1,25 +1,20 @@
 shader_type spatial;
 render_mode world_vertex_coords, cull_disabled, specular_disabled;
 #include "res://scripts/shaders/map_daylight.gdshaderinc"
+#include "res://scripts/shaders/grass_blade.gdshaderinc"
 
-uniform vec4 root_green : source_color = vec4(0.38, 0.55, 0.23, 1.0);
-uniform vec4 tip_green : source_color = vec4(0.66, 0.80, 0.37, 1.0);
-varying float blade_light;
+// Distant bluffs in the flight minigame recede into the mist.
+uniform vec3 haze_color : source_color;
+uniform float haze = 0.0;
+uniform bool animated = true;
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
 	float h = UV.y;
 	float length_y = length(MODEL_MATRIX[1].xyz);
 	vec2 facing = normalize(MODEL_MATRIX[2].xz);
-	vec2 wind_dir = vec2(0.94, 0.34);
-	float along = dot(root.xz, wind_dir);
-	float crosswind = dot(root.xz, vec2(-wind_dir.y, wind_dir.x));
-	float wave = 1.65 * along - TIME * 1.28 + sin(crosswind * 1.18);
-	float gust = smoothstep(-0.62, 1.0, sin(wave) + 0.30 * sin(wave * 1.73 + crosswind));
-	vec2 natural_bend = facing * mix(0.15, 0.58, INSTANCE_CUSTOM.r);
-	vec2 wind = wind_dir * (0.08 + 0.51 * gust);
-	wind.y += 0.06 * sin(TIME * 2.75 + INSTANCE_CUSTOM.b * TAU + along);
-	vec2 bend = natural_bend + wind;
+	float gust;
+	vec2 bend = grass_bend(root.xz, facing, INSTANCE_CUSTOM, animated ? TIME : 0.0, gust);
 	VERTEX.xz += length_y * h * h * bend;
 	VERTEX.y -= length_y * h * h * 0.19 * dot(bend, bend);
 	NORMAL = normalize(vec3(facing.x, 0.90 + 1.7 * h * length(bend), facing.y));
@@ -34,12 +29,6 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = field_light(mix(root_green.rgb, tip_green.rgb, smoothstep(0.02, 0.96, UV.y)) * blade_light);
+	ALBEDO = mix(field_light(blade_color(UV.y)), haze_color, haze);
 	ROUGHNESS = 1.0;
-}
-
-// Thin leaves transmit part of the light from their back face.
-void light() {
-	float diffuse = 0.58 + 0.42 * abs(dot(NORMAL, LIGHT));
-	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * diffuse / PI;
 }

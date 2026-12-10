@@ -58,7 +58,8 @@ func set_grade(tier,tint):
 		visible=false
 		return
 	visible=true
-	amount=7+6*tier
+	emitting=preload("res://scripts/settings.gd").values.particles
+	if emitting: amount=7+6*tier
 	emission_sphere_radius=.23+.055*tier
 	wisp.set_shader_parameter("tier",float(tier))
 	wisp.set_shader_parameter("tint",tint)
@@ -66,7 +67,7 @@ func set_grade(tier,tint):
 	colors.offsets=PackedFloat32Array([0,.16,.48,1])
 	colors.colors=PackedColorArray([Color(tint,0),tint.lightened(.68),Color(tint,.9),Color(tint.darkened(.18),0)])
 	color_ramp=colors
-	restart()
+	if emitting: restart()
 func flare(count):
 	if flare_tween and flare_tween.is_valid(): flare_tween.kill()
 	var peak=minf(1.0,.48+.15*count)
