@@ -8,8 +8,8 @@ signal on_beat_start
 const CUES=["Break shields together · avoid saws","Swipe to steer, jump or duck","Tap to fly through the gaps","Hold to charge · Release on target","Drag a gem to line up three","Follow the gold hearts on the beat"]
 const PC_CUES=["WASD move  ·  Space per swipe","A/D steer  ·  W or Space jump  ·  S duck","W or Space to flap","WASD aim  ·  Hold and release Space","WASD move  ·  Space to pick up or drop","Space to start  ·  W top  ·  S bottom"]
 const DIRECTIONS={KEY_W:Vector2.UP,KEY_A:Vector2.LEFT,KEY_S:Vector2.DOWN,KEY_D:Vector2.RIGHT}
-const LIMITS=[9.0,11.3,9.95,12.0,9.0,7.25]
-const GOALS=[[6,12,20],[4,8,12],[3,6,9],[1,2,3],[8,16,28],[4,8,13]]
+const LIMITS=[9.0,11.3,13.1,12.0,9.0,7.25]
+const GOALS=[[6,12,20],[4,8,12],[4,8,12],[1,2,3],[8,16,28],[4,8,13]]
 const GEM_CELL=104
 const HUD_BOTTOM=148.0
 const SWAP_CAP=8
@@ -89,6 +89,9 @@ var down=false
 var pointer=Vector2.ZERO
 var press=Vector2.ZERO
 var items=[]
+const ROAD_FADE_TIME=.32
+var passed_row=[]
+var passed_at=0.0
 var fx=preload("res://scripts/arcade_fx.gd").new()
 const REWARDS=["slice","score","score","impact","crystal","heartbeat"]
 var trail=[]
@@ -163,7 +166,7 @@ func _ready():
 				scene_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
 				stage.leave())
 
-func start(u,v,practice_mode=false,from_map=false):
+func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	if return_tween and return_tween.is_valid(): return_tween.kill()
 	returning=false
 	entering=stage!=null and from_map and not practice_mode
@@ -178,7 +181,7 @@ func start(u,v,practice_mode=false,from_map=false):
 	practice=practice_mode
 	player=u
 	victim=v
-	k=u.k
+	k=u.k if mode<0 else mode
 	skill=u.s[5]
 	t=0
 	score=0
@@ -193,6 +196,7 @@ func start(u,v,practice_mode=false,from_map=false):
 	flash=0
 	pause_time=0
 	items.clear()
+	passed_row=[]
 	fx.reset()
 	trail.clear()
 	next_spawn=0
@@ -289,8 +293,8 @@ func make_gates():
 	var h=rng.randi_range(530,740)
 	var dive=rng.randi_range(1,4)
 	for i in GOALS[2].back():
-		var extra=maxi(0,i-5)
-		var gap=292.0+skill*6.0-i*11-extra*24
+		var extra=maxi(0,i-GOALS[2][1]+1)
+		var gap=292.0+skill*6.0-i*8-extra*18
 		if i==dive-1: h=rng.randi_range(500,610)
 		elif i==dive: h+=rng.randi_range(270,335)
 		elif i==dive+1: h-=rng.randi_range(260,310)
@@ -547,7 +551,7 @@ func spawn_slice():
 		var x=62 if side==1 else 658
 		items.append([Vector2(x,1230),Vector2(side*rng.randf_range(8,29),-rise+rng.randf_range(-100,60)),-1])
 	spawned+=1
-	next_spawn+=1.22 if normal_reached() else 1.45
+	next_spawn+=.98 if normal_reached() else 1.16
 
 func begin_swipe(p):
 	swipe_hits=0
@@ -1085,6 +1089,8 @@ func update_round(dt):
 					combo=0
 					stop()
 				else:
+					passed_row=o
+					passed_at=fx.clock
 					award(Vector2(360+(lane-1)*202,1040))
 					combo+=1
 			if not items:
@@ -1316,7 +1322,7 @@ func _draw():
 		icon("back",41,73,.98,INK)
 		icon("retry",112,73,.94,INK)
 	else:
-		avatar(k,player.e,77,73,.95)
+		avatar(player.k,player.e,77,73,.95)
 
 	var duration=LIMITS[k]+(skill*.16 if k==4 else 0)
 	box(156,36,508,12,Color("d8e4dd"),6)

@@ -5,6 +5,12 @@ const HEROES=["Barbarian","Knight","Rogue","Ranger","Mage","Rogue_Hooded"]
 const FOES=["Skeleton_Warrior","Skeleton_Warrior","Skeleton_Minion","Skeleton_Rogue","Skeleton_Mage","Skeleton_Minion"]
 const GEAR=["axe_1handed","sword_1handed","dagger","","staff","wand"]
 const UNDEAD_GEAR=["Skeleton_Axe","Skeleton_Blade","Skeleton_Blade","","Skeleton_Staff","staff_B"]
+# Row-major cells in KayKit's 8-by-4 palettes: main fabric, trim, and a softer accent.
+# Each source character has its own mapping even when two classes share a rig.
+const HERO_SWATCHES=[Vector3i(7,-1,6),Vector3i(8,-1,-1),Vector3i(9,8,-1),Vector3i(8,-1,7),Vector3i(9,8,10),Vector3i(9,8,-1)]
+const FOE_SWATCHES=[Vector3i(18,-1,-1),Vector3i(18,-1,-1),Vector3i(5,-1,-1),Vector3i(18,-1,-1),Vector3i(18,-1,-1),Vector3i(5,-1,-1)]
+const ACCENT=preload("res://scripts/shaders/unit_element.gdshader")
+static var element_materials={}
 const ATTACK=["Melee_1H_Attack_Slice_Diagonal","Melee_1H_Attack_Stab","Melee_1H_Attack_Jump_Chop","Ranged_Bow_Release","Ranged_Magic_Shoot","Ranged_Magic_Summon"]
 const LOOPS=["Idle_A","Idle_B","Skeletons_Idle","Running_A","Running_B","Running_HoldingBow","Skeletons_Walking","Jump_Idle","Ranged_Bow_Aiming_Idle","Ranged_Bow_Idle","Melee_Blocking","Cheering","Crouching"]
 static var library:AnimationLibrary
@@ -17,6 +23,7 @@ var player=AnimationPlayer.new()
 var horse
 var weapon
 var gallop
+var horse_rest_pose={}
 var wings=[]
 var rest_angle=0.0
 var spent=false
@@ -44,7 +51,7 @@ static func animations():
 			source.free()
 	return library
 
-func setup(kind,enemy):
+func setup(kind,enemy,element):
 	k=kind
 	foe=enemy
 	rest_angle=(-1 if foe else 1)*(.78 if k==1 else .32)
@@ -52,6 +59,7 @@ func setup(kind,enemy):
 	rig=scene((FOES if foe else HEROES)[k]+".glb")
 	add_child(rig)
 	skeleton=rig.get_node("Rig_Medium/Skeleton3D")
+	dye_outfit(element)
 	rig.add_child(player)
 	player.add_animation_library("",animations())
 	var right=(UNDEAD_GEAR if foe else GEAR)[k]
@@ -77,6 +85,26 @@ func setup(kind,enemy):
 		rig.add_child(halo)
 	rest(0)
 	player.advance(0)
+
+func dye_outfit(element):
+	for part in rig.find_children("*","MeshInstance3D",true,false):
+		# The skeleton helmet shares its steel swatch with the chest armor.
+		var helmet=foe and k in [0,1] and part.name=="Skeleton_Warrior_Helmet"
+		var swatches=Vector3i(18,22,-1) if helmet else (FOE_SWATCHES if foe else HERO_SWATCHES)[k]
+		var enamel=helmet or (not foe and k==1)
+		for i in part.mesh.get_surface_count():
+			var source=part.get_active_material(i)
+			if not source is BaseMaterial3D or not source.albedo_texture: continue
+			var key=[source,swatches,element,enamel]
+			if not element_materials.has(key):
+				var dye=ShaderMaterial.new()
+				dye.shader=ACCENT
+				dye.set_shader_parameter("palette",source.albedo_texture)
+				dye.set_shader_parameter("swatches",swatches)
+				dye.set_shader_parameter("enamel",enamel)
+				dye.set_shader_parameter("dye",preload("res://scripts/battle.gd").ELEMENT_COLORS[element])
+				element_materials[key]=dye
+			part.set_surface_override_material(i,element_materials[key])
 
 func finish(color):
 	var mat=StandardMaterial3D.new()
@@ -104,6 +132,9 @@ func mount():
 		mesh.material_override=mane if mesh.name=="tail" or "leg" in mesh.name else coat
 	gallop=horse.get_node("AnimationPlayer")
 	gallop.get_animation("run").loop_mode=Animation.LOOP_LINEAR
+	# This mount has a run clip but no idle or RESET clip.
+	for joint in horse.find_children("*","Node3D",true,false):
+		horse_rest_pose[joint]=joint.transform
 	rig.position=Vector3(0,.76,-.12)
 	rig.scale=Vector3.ONE*.85
 
@@ -147,11 +178,16 @@ func set_spent(value):
 			for i in part.mesh.get_surface_count():
 				var source=part.get_active_material(i)
 				if not shades.has(source):
-					var gray=ShaderMaterial.new()
-					gray.shader=preload("res://scripts/shaders/spent.gdshader")
-					if source is BaseMaterial3D:
-						gray.set_shader_parameter("tint",source.albedo_color)
-						gray.set_shader_parameter("palette",source.albedo_texture)
+					var gray
+					if source is ShaderMaterial and source.shader==ACCENT:
+						gray=source.duplicate()
+						gray.set_shader_parameter("spent",true)
+					else:
+						gray=ShaderMaterial.new()
+						gray.shader=preload("res://scripts/shaders/spent.gdshader")
+						if source is BaseMaterial3D:
+							gray.set_shader_parameter("tint",source.albedo_color)
+							gray.set_shader_parameter("palette",source.albedo_texture)
 					shades[source]=gray
 				originals.append(part.get_surface_override_material(i))
 				grays.append(shades[source])
@@ -191,6 +227,8 @@ func rest(blend=.10):
 	rotation.y=rest_angle
 	if horse:
 		gallop.stop()
+		for joint in horse_rest_pose:
+			joint.transform=horse_rest_pose[joint]
 		rig.position.y=.76
 	play("Ranged_Bow_Idle" if k==3 else ("Skeletons_Idle" if foe else ("Idle_B" if k in [2,4,5] else "Idle_A")),0,blend)
 

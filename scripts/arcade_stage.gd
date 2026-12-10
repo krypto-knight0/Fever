@@ -14,6 +14,10 @@ const Actor=preload("res://scripts/kay_actor.gd")
 var hero
 var other
 var hero_meshes=[]
+var opponent_meshes=[]
+var opponent_flashing=false
+var road_full_materials={}
+var road_fade_materials={}
 const Aura=preload("res://scripts/power_aura.gd")
 var auras=[]
 var axe_sparks
@@ -90,6 +94,7 @@ func enter(game):
 		track.mesh.size=Vector2(7.5,9.75)
 		track.position=Vector3(0,-2.275,-2.15)
 	elif game.k==1:
+		prepare_road_materials()
 		track.material_override=road_mat
 		var h=1400-game.ROAD_HORIZON
 		track.mesh.size=Vector2(7.2,h*.01)
@@ -119,6 +124,7 @@ func enter(game):
 			rear_hooves.append(hero.horse.find_child(foot,true,false))
 	if game.k!=4:
 		other=cast(game.victim)
+		if game.k==0: opponent_meshes=other.find_children("*","MeshInstance3D",true,false)
 		if game.k in [1,2]: other.hide()
 	match game.k:
 		1,2: hero.move()
@@ -154,11 +160,13 @@ func restore_world():
 func cast(unit):
 	var body=Actor.new()
 	add_child(body)
-	body.setup(unit.k,unit.foe)
+	body.setup(unit.k,unit.foe,unit.e)
 	return body
 
 func clear_cast():
 	hero_meshes.clear()
+	opponent_meshes.clear()
+	opponent_flashing=false
 	auras.clear()
 	axe_sparks=null
 	rear_hooves.clear()
@@ -181,12 +189,12 @@ func swing(g):
 	axe_sparks.swing(g.RESULT_COLORS[g.current_grade()])
 	hero.play("Melee_1H_Attack_Slice_Horizontal" if g.score%2 else "Melee_1H_Attack_Chop",.35)
 	hero.player.queue("Idle_A")
-	other.play("Hit_B",.29)
-	other.player.queue("Melee_Blocking")
 
 func reward(g):
 	match g.k:
 		0:
+			other.play("Hit_B",.29)
+			other.player.queue("Melee_Blocking")
 			if g.swipe_hits>=2:
 				axe_sparks.combo(g.swipe_hits,g.RESULT_COLORS[g.current_grade()])
 				auras[0].flare(g.swipe_hits)
@@ -204,7 +212,8 @@ func conclude(g):
 	match g.k:
 		0,1,2:
 			other.show()
-			other.play("Melee_Blocking")
+			if g.k!=0 or other.player.current_animation!="Hit_B":
+				other.play("Melee_Blocking")
 			if g.k==0:
 				axe_sparks.swing(g.RESULT_COLORS[g.result],.86)
 				hero.play("Melee_1H_Attack_Slice_Horizontal",.86)
@@ -215,7 +224,7 @@ func conclude(g):
 			if g.result>0: other.play("Cheering",.64)
 
 # Reuse instances across frames. A mesh is only requested when a slot changes.
-func prop(id,x,y,z,w,h,d,rot=Vector3.ZERO,color=null):
+func prop(id,x,y,z,w,h,d,rot=Vector3.ZERO,color=null,road_materials=null):
 	if cursor==pool.size():
 		var node=MeshInstance3D.new()
 		add_child(node)
@@ -230,7 +239,10 @@ func prop(id,x,y,z,w,h,d,rot=Vector3.ZERO,color=null):
 		entry[2]=bounds.get_center()
 		entry[3]=bounds.size
 	obj.visible=true
-	obj.material_override=kit.finish(color) if color!=null else null
+	var material=kit.finish(color) if color!=null else null
+	if road_materials!=null:
+		material=road_materials[material if material else obj.mesh.surface_get_material(0)]
+	obj.material_override=material
 	var basis=Basis.from_euler(rot).scaled_local(Vector3(w,h,d)*.01/entry[3])
 	if id.begins_with("block-") or id.begins_with("cloud"):
 		basis=camera.basis*basis
@@ -252,6 +264,12 @@ func update_grade_effects(g):
 		flashing=hit
 		for part in hero_meshes:
 			part.material_overlay=white_flash if hit else null
+	if g.k==0:
+		var shield_hit=not g.fx.cuts.is_empty() and g.fx.cuts.back()[3]<.12
+		if shield_hit!=opponent_flashing:
+			opponent_flashing=shield_hit
+			for part in opponent_meshes:
+				part.material_overlay=white_flash if shield_hit else null
 
 func render_game(g):
 	update_grade_effects(g)
@@ -345,6 +363,19 @@ func slicing(g):
 			var id="Skeleton_Shield_Small_A" if round_shield else "shield_badge"
 			prop(id,p.x,p.y,1320,d,d if round_shield else d*1.12,d*.24,Vector3(-.1,.35*sin(g.t*5+o[2]),tilt))
 
+func prepare_road_materials():
+	if not road_fade_materials.is_empty(): return
+	var sources=[]
+	for id in ["crate-strong","fence-straight"]:
+		sources.append(kit.geometry(id).surface_get_material(0))
+	for color in ["ff6643","334975","3577de","ffeeb8"]:
+		sources.append(kit.finish(Color(color)))
+	for source in sources:
+		var full=source.duplicate()
+		full.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+		road_full_materials[source]=full
+		road_fade_materials[source]=full.duplicate()
+
 func road(g):
 	var progress=1.0-g.pose_left/(.57+g.skill*.028)
 	var bend=maxf(0,sin(PI*progress))
@@ -390,38 +421,51 @@ func road(g):
 		var z=-302 if q<0 else 226
 		prop("shape-cylinder",360,feet,z-33,163*size,6,46*size,Vector3(1.54,0,0),Color("ab674c"))
 		pose_at(other,360,feet,z,size,-.18)
-		if u>=.305: return
 		# Let any remaining obstacles sink out of view as the course ends.
 		travel+=u*.75
-	for i in range(g.items.size()-1,-1,-1):
-		var o=g.items[i]
-		var q=1-(o[0]-travel)/g.APPROACH
-		if q<g.FAR_LIMIT: continue
-		var depth=g.road_depth(q)
-		var y=g.road_surface(q)
-		var x=360
-		var w=g.road_width(depth)
-		var s=(.35+depth*.65)*(1.0-smoothstep(.0,.31,g.finish_progress()))
-		var z=(-284+q*150) if q<0 else 96+depth*227
-		var row=o[1]
-		if row is Array:
-			for lane in row:
-				var cx=x+(lane-1)*w
-				prop("crate-strong",cx,g.road_surface(q,cx)-66*s,z,145*s,138*s,132*s,Vector3(.24,.14,0))
-		elif row=="jump":
-			# A low timber fence with coral post caps.
-			for lane in [-1,0,1]:
-				prop("fence-straight",x+w*lane,y-46*s,z,w,92*s,39*s,Vector3(.14,0,0))
-			for j in 4:
-				prop("shape-cube-rounded",x+w*(j-1.5),y-89*s,z+7,24*s,22*s,30*s,Vector3(.24,0,0),Color("ff6643"))
-		else:
-			# A floating blue awning with hanging scallops leaves the ground open.
-			for side in [-1,1]:
-				prop("column-rounded",x+side*w*1.46,y-101*s,z,26*s,202*s,26*s,Vector3.ZERO,Color("334975"))
-			for j in 9:
-				var col=Color("3577de") if j%2==0 else Color("ffeeb8")
-				prop("shape-cube-rounded",x+(j-4)*w/3,y-162*s,z,w*.35,89*s,78*s,Vector3(.22,0,0),col)
-				prop("shape-cylinder",x+(j-4)*w/3,y-126*s,z+26*s,w*.34,30*s,32*s,Vector3(PI/2,0,0),col)
+	var size_factor=1.0-smoothstep(.0,.31,g.finish_progress())
+	var age=g.fx.clock-g.passed_at
+	var passing=not g.passed_row.is_empty() and age<g.ROAD_FADE_TIME
+	var opacity=1.0-smoothstep(0.0,g.ROAD_FADE_TIME,age) if passing else 1.0
+	for material in road_fade_materials.values():
+		if material.albedo_color.a!=opacity: material.albedo_color.a=opacity
+	if size_factor>.001:
+		for i in range(g.items.size()-1,-1,-1):
+			var o=g.items[i]
+			var q=1-(o[0]-travel)/g.APPROACH
+			if q>=g.FAR_LIMIT:
+				# Draw the lead row with its actual fade material before crossing.
+				var materials=road_fade_materials if i==0 and not passing else road_full_materials
+				road_obstacle(g,o[1],q,size_factor,materials)
+	if passing:
+		var q=1+(g.t-g.passed_row[0])/g.APPROACH
+		road_obstacle(g,g.passed_row[1],q,1.0,road_fade_materials)
+
+func road_obstacle(g,row,q,size_factor,materials):
+	var depth=g.road_depth(q)
+	var y=g.road_surface(q)
+	var x=360
+	var w=g.road_width(depth)
+	var s=(.35+depth*.65)*size_factor
+	var z=(-284+q*150) if q<0 else 96+depth*227
+	if row is Array:
+		for lane in row:
+			var cx=x+(lane-1)*w
+			prop("crate-strong",cx,g.road_surface(q,cx)-66*s,z,145*s,138*s,132*s,Vector3(.24,.14,0),null,materials)
+	elif row=="jump":
+		# A low timber fence with coral post caps.
+		for lane in [-1,0,1]:
+			prop("fence-straight",x+w*lane,y-46*s,z,w,92*s,39*s,Vector3(.14,0,0),null,materials)
+		for j in 4:
+			prop("shape-cube-rounded",x+w*(j-1.5),y-89*s,z+7,24*s,22*s,30*s,Vector3(.24,0,0),Color("ff6643"),materials)
+	else:
+		# A floating blue awning with hanging scallops leaves the ground open.
+		for side in [-1,1]:
+			prop("column-rounded",x+side*w*1.46,y-101*s,z,26*s,202*s,26*s,Vector3.ZERO,Color("334975"),materials)
+		for j in 9:
+			var col=Color("3577de") if j%2==0 else Color("ffeeb8")
+			prop("shape-cube-rounded",x+(j-4)*w/3,y-162*s,z,w*.35,89*s,78*s,Vector3(.22,0,0),col,materials)
+			prop("shape-cylinder",x+(j-4)*w/3,y-126*s,z+26*s,w*.34,30*s,32*s,Vector3(PI/2,0,0),col,materials)
 
 func flight(g):
 	trails.begin_frame(g)

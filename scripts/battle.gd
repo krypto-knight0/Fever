@@ -3,9 +3,14 @@ extends RefCounted
 const W = 7
 const ROWS = 13
 const CLASSES = ["Infantry","Cavalier","Flier","Archer","Mage","Healer"]
-const ELEMENTS = ["Fire","Water","Thunder"]
-const TERRAIN = ["Grass","Forest","Mountain","Water","Bridge"]
-const DEF = [0,2,3,0,0]
+const ELEMENTS = ["Fire","Water","Thunder","Colorless"]
+const ELEMENT_COLORS = [Color("ed5344"),Color("298be7"),Color("21ac72"),Color("998caf")]
+const COLORLESS = 3
+const SUPPORT = ["Swap","Carry","Carry","Pull","Push","Heal"]
+const FORTRESS = 5
+const FORTRESS_HEAL = 10
+const TERRAIN = ["Grass","Forest","Mountain","Water","Bridge","Fortress"]
+const COVER_PERCENT = [0,20,30,0,0,30]
 const MOVE = [2,3,2,2,2,2]
 const MIN = [1,1,1,2,1,1]
 const MAX = [1,1,1,3,2,2]
@@ -34,8 +39,11 @@ func at(p):
 func dist(p,q):
 	return absi(p.x-q.x)+absi(p.y-q.y)
 
+func element_count(k):
+	return ELEMENTS.size() if k in [3,4,5] else COLORLESS
+
 func make_unit(k,e,p,enemy):
-	return { "k":k, "e":e, "p":p, "foe":enemy, "hp":STATS[k][0], "s":STATS[k].duplicate(), "spent":false }
+	return { "k":k, "e":posmod(e,element_count(k)), "p":p, "foe":enemy, "hp":STATS[k][0], "s":STATS[k].duplicate(), "spent":false }
 
 func setup(board_seed, roster, elements):
 	rng.seed = board_seed
@@ -45,7 +53,9 @@ func setup(board_seed, roster, elements):
 	for i in 4:
 		units.append(make_unit(roster[i], elements[i], START[i], false))
 		var enemy_class = [0,4,1,3][i] if board_seed == 0 else (rng.randi_range(0,4) if i != 3 else rng.randi_range(0,5))
-		units.append(make_unit(enemy_class, 2 if i==0 else rng.randi_range(0,2), FOES[i], true))
+		units.append(make_unit(enemy_class, 2 if i==0 else rng.randi_range(0,element_count(enemy_class)-1), FOES[i], true))
+	var north_fort=Vector2i(1+posmod(board_seed,2),CENTER_ROW-1)
+	var forts=[north_fort,Vector2i(W-1,ROWS-1)-north_fort]
 	for attempt in 40:
 		tiles.clear()
 		# Keep seeded terrain around its landmarks when centering the layout.
@@ -71,11 +81,15 @@ func setup(board_seed, roster, elements):
 				if p in START or p in FOES or (x==3 and kind!=4):
 					kind = 0
 				tiles[p] = kind
+		for p in forts: tiles[p]=FORTRESS
 		if connected():
 			return
 	for spawn in START+FOES:
 		for x in W:
 			tiles[Vector2i(x,spawn.y)]=0
+	for p in forts:
+		for x in range(mini(p.x,3),maxi(p.x,3)+1): tiles[Vector2i(x,p.y)]=0
+		tiles[p]=FORTRESS
 
 func connected():
 	var todo=[START[0]]
@@ -87,11 +101,13 @@ func connected():
 		seen[p]=true
 		for d in DIR:
 			var q=p+d
-			if inside(q) and tiles[q] in [0,4] and not seen.has(q):
+			if inside(q) and tiles[q] in [0,4,FORTRESS] and not seen.has(q):
 				todo.append(q)
 	for p in START+FOES:
 		if not seen.has(p):
 			return false
+	for p in tiles:
+		if tiles[p]==FORTRESS and not seen.has(p): return false
 	return true
 
 func cost(k,t):
@@ -101,19 +117,20 @@ func cost(k,t):
 		return 999
 	if k==1 and t==1:
 		return 3
-	return [1,2,2,999,1][t]
+	return [1,2,2,999,1,1][t]
 
-func paths(u,limit=-1):
+func paths(u,limit=-1,start=NONE,excluded=[]):
 	if limit==-1:
 		limit=MOVE[u.k]
-	var todo=[u.p]
-	var paths_by_cell={u.p:[u.p]}
-	var costs={u.p:0}
+	if start==NONE: start=u.p
+	var todo=[start]
+	var paths_by_cell={start:[start]}
+	var costs={start:0}
 	while todo:
 		var p=todo.pop_front()
 		for d in DIR:
 			var q=p+d
-			if not inside(q):
+			if not inside(q) or q in excluded:
 				continue
 			var v=at(q)
 			if v and v.foe!=u.foe:
@@ -135,41 +152,79 @@ func in_range(k,p,q):
 func can_target(u,v):
 	if not v or v.hp<=0 or u==v:
 		return false
-	if u.k==5:
-		return v.foe==u.foe and v.hp<v.s[0]
-	return v.foe!=u.foe
+	return v.foe!=u.foe or u.k!=5 or v.hp<v.s[0]
+
+func legal_landing(unit,p,u,v):
+	if not inside(p) or cost(unit.k,tiles[p])>=999: return false
+	var occupant=at(p)
+	return not occupant or occupant==u or occupant==v
+
+# The actor may approach from p before either unit is repositioned.
+func support_positions(u,v,p):
+	if not v or u==v or u.foe!=v.foe or v.hp<=0 or dist(p,v.p)!=1: return []
+	var direction=v.p-p
+	var actor_end=p
+	var ally_end=v.p
+	match u.k:
+		0:
+			actor_end=v.p
+			ally_end=p
+		1,2: ally_end=p-direction
+		3:
+			actor_end=p-direction
+			ally_end=p
+		4: ally_end=v.p+direction
+		5:
+			if v.hp>=v.s[0]: return []
+	if not legal_landing(u,actor_end,u,v) or not legal_landing(v,ally_end,u,v): return []
+	return [actor_end,ally_end]
+
+func can_act_from(u,v,p):
+	if not can_target(u,v): return false
+	if u.foe==v.foe: return not support_positions(u,v,p).is_empty()
+	return in_range(u.k,p,v.p)
 
 func triangle(u,v):
-	if u.e==v.e or u.k==5:
+	if u.e==v.e or u.foe==v.foe or u.e==COLORLESS or v.e==COLORLESS:
 		return 0
 	return 1 if (u.e+2)%3==v.e else -1
 
-func terrain_defense(unit):
-	return 0 if unit.k==2 else DEF[tiles[unit.p]]
+func cover_percent(unit,p=NONE):
+	return 0 if unit.k==2 else COVER_PERCENT[tiles[unit.p if p==NONE else p]]
 
-func power(u,v,grade=2):
+func defense(unit,magical,p=NONE):
+	return roundi(unit.s[4 if magical else 3]*(100+cover_percent(unit,p))/100.0)
+
+func power(u,v,grade=2,defender_tile=NONE):
 	if grade==0:
 		return 0
-	if u.k==5:
+	if u.foe==v.foe:
+		if u.k!=5: return 0
 		return mini(v.s[0]-v.hp,roundi((u.s[2]-2)*MULT[grade]))
-	var magic=u.k==4
-	var cover=terrain_defense(v)
-	var base=maxi(2,u.s[2 if magic else 1]-v.s[4 if magic else 3]-cover)
+	var magic=u.k in [4,5]
+	var base=maxi(2,u.s[2 if magic else 1]-defense(v,magic,defender_tile))
 	return maxi(1,roundi(base*(1+triangle(u,v)*0.25)*MULT[grade]))
 
-func forecast(u,v,grade):
+func forecast(u,v,grade,attacker_tile=NONE):
 	var amount=power(u,v,grade)
 	var counter=0
-	if u.k!=5 and v.k!=5 and v.hp>amount and in_range(v.k,v.p,u.p):
-		counter=power(v,u)
+	var p=u.p if attacker_tile==NONE else attacker_tile
+	if u.foe!=v.foe and v.hp>amount and in_range(v.k,v.p,p):
+		counter=power(v,u,2,p)
 	return [amount,counter]
 
 func apply_hit(v,amount,heal=false):
 	v.hp=clampi(v.hp+(amount if heal else -amount),0,v.s[0])
 
 func resolve(u,v,grade):
+	if not can_act_from(u,v,u.p): return [0,0]
 	var f=forecast(u,v,grade)
-	apply_hit(v,f[0],u.k==5)
+	if u.foe==v.foe and u.k!=5:
+		var ends=support_positions(u,v,u.p)
+		u.p=ends[0]
+		v.p=ends[1]
+	else:
+		apply_hit(v,f[0],u.foe==v.foe)
 	apply_hit(u,f[1])
 	u.spent=true
 	return f
@@ -177,28 +232,60 @@ func resolve(u,v,grade):
 func living(enemy):
 	return units.filter(func(u): return u.foe==enemy and u.hp>0)
 
+func heal_on_fortresses(enemy):
+	var healed={}
+	for u in living(enemy):
+		if tiles[u.p]==FORTRESS and u.hp<u.s[0]:
+			var amount=mini(FORTRESS_HEAL,u.s[0]-u.hp)
+			apply_hit(u,amount,true)
+			healed[u.p]=amount
+	return healed
+
+# Prefer moving an ally into attack range, out of immediate danger, or into cover.
+func position_value(unit,p,opponents):
+	var nearest=ROWS+W
+	var threatened=0
+	var can_attack=false
+	for foe in opponents:
+		nearest=mini(nearest,dist(p,foe.p))
+		if in_range(foe.k,foe.p,p): threatened+=1
+		if in_range(unit.k,p,foe.p): can_attack=true
+	var cover=cover_percent(unit,p)*.1
+	return cover-nearest+int(can_attack and not unit.spent)*8-threatened*5
+
 func ai(u):
 	var moves=paths(u)
 	var best=-INF
 	var destination=u.p
 	var target=null
+	var opponents=living(not u.foe)
 	for p in moves:
 		for v in units:
-			if not can_target(u,v) or not in_range(u.k,p,v.p):
-				continue
-			var dmg=power(u,v)
-			var score=dmg+DEF[tiles[p]]+(30 if u.k!=5 and dmg>=v.hp else 0)-0.05*moves[p].size()
+			if not can_act_from(u,v,p): continue
+			var score=0.0
+			if u.foe!=v.foe:
+				var dmg=power(u,v)
+				var safe=dmg>=v.hp or not in_range(v.k,v.p,p)
+				score=1000+int(safe)*400+triangle(u,v)*100+mini(dmg,v.hp)+int(dmg>=v.hp)*32
+			elif u.k==5:
+				score=2000+power(u,v)*4-float(v.hp)/v.s[0]
+			else:
+				var ends=support_positions(u,v,p)
+				var gain=position_value(v,ends[1],opponents)-position_value(v,v.p,opponents)
+				if gain<=0: continue
+				score=gain
+			score+=cover_percent(u,p)*.02-.05*moves[p].size()
 			if score>best:
 				destination=p
 				target=v
 				best=score
 	if not target:
-		var goals=living(u.foe if u.k==5 else not u.foe)
+		var goals=opponents
 		var full=paths(u,200)
 		var route=[u.p]
 		for p in full:
 			for v in goals:
-				if u==v or not in_range(u.k,p,v.p):
+				if not in_range(u.k,p,v.p):
 					continue
 				var weight=0
 				for cell in full[p]:

@@ -2,8 +2,8 @@ extends RefCounted
 
 # Coordinates match the projected 100 px map tiles. The strike tween drives all
 # three phases so even the accelerated rules tests land on the correct frame.
-const EDGE=[Color("ff502b"),Color("1a86ff"),Color("17c878")]
-const CORE=[Color("ffde63"),Color("9af6ff"),Color("deff70")]
+const EDGE=[Color("ff502b"),Color("1a86ff"),Color("17c878"),Color("b4a4d1")]
+const CORE=[Color("ffde63"),Color("9af6ff"),Color("deff70"),Color("f7f3ff")]
 const WHITE=Color("fffde2")
 var a:Vector2
 var b:Vector2
@@ -13,10 +13,10 @@ var critical:bool
 var miss:bool
 var phase=0.0
 
-func _init(source,dest,unit,grade):
+func _init(source,dest,unit,grade,strike_class=-1):
 	a=source-Vector2(0,12)
 	b=dest-Vector2(0,12)
-	k=unit.k
+	k=unit.k if strike_class<0 else strike_class
 	e=unit.e
 	critical=grade==3
 	miss=grade==0

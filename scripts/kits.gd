@@ -16,6 +16,8 @@ func geometry(id):
 	elif id.begins_with("shape-") or id=="column-rounded":
 		source="prototype"
 	var path="res://art/%s/%s.glb"%[source,id]
+	if id.begins_with("medieval/") or id.begins_with("nature/"):
+		path="res://art/%s.gltf"%id
 	if id in ["arrow_bow","spellbook_open","shield_badge","Skeleton_Shield_Small_A"]:
 		path="res://art/kay/"+id+".gltf"
 	var scene=load(path).instantiate()

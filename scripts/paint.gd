@@ -8,7 +8,7 @@ const MINT=Color("39c59a")
 const CORAL=Color("ff785c")
 const SUN=Color("ffd36a")
 const ICE=Color("8bd8fa")
-const ELEMENT=[Color("ed5344"),Color("298be7"),Color("21ac72")]
+const ELEMENT=preload("res://scripts/battle.gd").ELEMENT_COLORS
 const RESULT_NAMES=["Miss","Glance","Hit","Crit!"]
 const RESULT_COLORS=[Color.WHITE,Color("67bdff"),Color("ffda52"),Color("ff6944")]
 var font=ThemeDB.fallback_font
@@ -42,7 +42,7 @@ func shape(points,col):
 
 const CLASS_ICONS=["sword","horse","wing","bow","magic","heal"]
 const MOVE_ICONS=["boot","horse","wing"]
-const TERRAIN_TINT=[Color("b6dd89"),Color("96cb9b"),Color("b6c6c7"),Color("98d6e5"),Color("c7d5b4")]
+const TERRAIN_TINT=[Color("b6dd89"),Color("96cb9b"),Color("b6c6c7"),Color("98d6e5"),Color("c7d5b4"),Color("d9cda4")]
 static var landscapes={}
 
 func terrain_portrait(k,x,y):
@@ -130,6 +130,9 @@ func icon(id,x,y,s=1.0,col=INK):
 			disk(-5,7,3,MILK)
 		"2":
 			shape([Vector2(-1,-20),Vector2(14,-20),Vector2(4,-4),Vector2(15,-4),Vector2(-10,22),Vector2(-4,4),Vector2(-15,4)],col)
+		"3":
+			shape([Vector2(0,-20),Vector2(15,0),Vector2(0,20),Vector2(-15,0)],col)
+			shape([Vector2(0,-10),Vector2(7,0),Vector2(0,10),Vector2(-7,0)],Color.WHITE)
 	draw_set_transform(Vector2.ZERO)
 
 static var portraits={}
@@ -140,6 +143,8 @@ func avatar(k,e,x,y,s=1.0,foe=false):
 		portraits[index]=load("res://art/portraits/%d.png"%index)
 	draw_set_transform(Vector2(x,y),0,Vector2.ONE*s)
 	box(-54,-54,108,108,ELEMENT[e].lightened(.55),24)
-	draw_texture_rect(portraits[index],Rect2(-49,-48,98,99),false)
+	var size=portraits[index].get_size()*.5
+	var region=Rect2(Vector2(e%2,e>>1)*size,size)
+	draw_texture_rect_region(portraits[index],Rect2(-49,-48,98,99),region)
 	box(-36,48,72,6,ELEMENT[e],3)
 	draw_set_transform(Vector2.ZERO)

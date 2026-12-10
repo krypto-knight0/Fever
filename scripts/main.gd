@@ -1,5 +1,6 @@
 extends "res://scripts/paint.gd"
 
+signal walk_step_ended(completed:bool)
 const Rules=preload("res://scripts/battle.gd")
 const World=preload("res://scripts/models.gd")
 const Sound=preload("res://scripts/sound.gd")
@@ -30,14 +31,20 @@ func undo_rect():
 	return Rect2(0,1250+bottom_extra,BUTTON_WIDTH,150)
 var actor
 var target
+var pressed_enemy=null
+var confirming_press=false
+var approach_destination=Rules.NONE
+var support_tiles={}
 var origin
 var paths={}
+var planned_path=[]
+var drag_path=[]
+const SUPPORT_CURSOR=Color("b1fffa")
 var reach={}
 var danger={}
 var preview=2
 var state="play"
 var pressed=Vector2.ZERO
-var inspection_at_press=Rules.NONE
 var dragging=false
 var browsing=false
 var hover=Rules.NONE
@@ -50,6 +57,7 @@ var banner_started=-10.0
 var enemy_banner=false
 var banner_font=FontVariation.new()
 const BANNER_LENGTH=1.05
+const BANNER_HEIGHT=84.0
 const BUTTON_WIDTH=180
 var particles=[]
 var floaters=[]
@@ -62,7 +70,7 @@ var pointer_down=false
 var ignores_release=false
 var menu_return="play"
 var speed=1.0
-var active_path=[]
+var walk_step:Tween
 const WAIT_WINDOW=0.36
 var wait_unit=null
 var wait_tile=Rules.NONE
@@ -121,6 +129,8 @@ func fit_layout():
 	queue_redraw()
 
 func new_game():
+	pressed_enemy=null
+	confirming_press=false
 	history.clear()
 	undo_steps.clear()
 	result=""
@@ -137,9 +147,8 @@ func new_game():
 	floaters.clear()
 	tip=""
 	inspecting=Rules.NONE
-	threat=false
 	select(b.units[0])
-	announce_turn(false)
+	start_turn(false)
 
 func select(u):
 	inspecting=Rules.NONE
@@ -148,9 +157,9 @@ func select(u):
 	wait_unit=null
 	actor=u
 	origin=u.p
+	planned_path=[origin]
 	target=null
 	preview=2
-	threat=false
 	paths=b.paths(u) if not u.spent else {}
 	refresh()
 
@@ -193,8 +202,6 @@ func refresh():
 		mark_range(reach,p,actor.k)
 	if threat:
 		for foe in b.living(true):
-			if foe.k==5:
-				continue
 			for p in b.paths(foe):
 				mark_range(danger,p,foe.k)
 	# Inspection never grants control of an enemy or changes the planned route.
@@ -204,9 +211,17 @@ func refresh():
 	if viewed and (viewed.foe or (browsing and viewed!=actor and not viewed.spent)):
 		inspected_moves=b.paths(viewed)
 		for p in inspected_moves: mark_range(inspected_reach,p,viewed.k)
-		world.ranges(inspected_moves,inspected_reach,viewed.k==5)
-	else:
-		world.ranges(moves,reach,actor and actor.k==5,danger)
+	var inspecting_unit=not inspected_moves.is_empty()
+	var unit=viewed if inspecting_unit else actor
+	var destinations=inspected_moves if inspecting_unit else moves
+	support_tiles.clear()
+	if unit:
+		for ally in b.living(unit.foe):
+			for p in destinations:
+				if b.support_positions(unit,ally,p):
+					support_tiles[ally.p]=true
+					break
+	world.ranges(destinations,inspected_reach if inspecting_unit else reach,support_tiles,danger)
 	world.sync()
 	queue_redraw()
 
@@ -236,12 +251,12 @@ func snapshot(live=false):
 		units.append([origin if not live and u==actor else u.p,u.hp,u.spent])
 	var step={"units":units,"round":b.round_no,"selected":b.units.find(actor),"rng":b.rng.state}
 	if live:
-		step.merge({"state":state,"result":result,"origin":origin,"paths":paths.duplicate(),
-			"target":b.units.find(target),"preview":preview,"threat":threat})
+		step.merge({"state":state,"result":result,"origin":origin,"paths":paths.duplicate(),"planned_path":planned_path.duplicate(),
+			"target":b.units.find(target),"preview":preview})
 	return step
 
 func has_draft():
-	return threat or target!=null or (actor!=null and actor.p!=origin)
+	return target!=null or (actor!=null and actor.p!=origin)
 
 func can_undo():
 	return not history.is_empty() or has_draft()
@@ -268,7 +283,7 @@ func show_step(index):
 	particles.clear()
 	floaters.clear()
 	inspecting=Rules.NONE
-	active_path.clear()
+	for effect in world.heal_effects.get_children(): effect.queue_free()
 	dragging=false
 	browsing=false
 	pointer_down=false
@@ -286,9 +301,9 @@ func show_step(index):
 	actor=b.units[step.selected] if step.selected>=0 else null
 	origin=step.get("origin",actor.p if actor else Rules.NONE)
 	target=b.units[step.target] if step.get("target",-1)>=0 else null
-	threat=step.get("threat",false)
 	preview=step.get("preview",2)
 	paths=step.paths.duplicate() if step.has("paths") else (b.paths(actor) if actor and not actor.spent else {})
+	planned_path=step.get("planned_path",[origin])
 	refresh()
 	if state=="over":
 		world.ranges({},{})
@@ -315,45 +330,51 @@ func undo_input(pos):
 	if local.x<100 or local.x>=200:
 		show_step(undo_destination(int(local.y/100),-1 if local.x<100 else 1))
 
-# Escape or a tap outside the range only closes the current preview.
 func cancel_preview():
+	pressed_enemy=null
+	confirming_press=false
+	if state=="moving" and walk_step:
+		walk_step.kill()
+		walk_step_ended.emit(false)
 	wait_unit=null
-	clear_inspection()
-	if threat:
-		threat=false
-	elif target:
-		target=null
-	elif actor and actor.p!=origin:
+	inspecting=Rules.NONE
+	if actor:
 		actor.p=origin
-	elif actor:
-		actor=null
-		paths.clear()
+	actor=null
+	target=null
+	preview=2
+	paths.clear()
 	refresh()
 
-func announce_turn(enemy):
+func start_turn(enemy):
 	enemy_banner=enemy
-	banner_started=ticks
+	var healed=b.heal_on_fortresses(enemy)
+	# The fortresses flank the middle row, where the turn banner flies in.
+	banner_started=ticks if healed.is_empty() else ticks+.80
+	for p in healed:
+		world.fortress_pulse(p)
+		popup(p,"+"+str(healed[p]),0,MINT)
 	queue_redraw()
 
 func notify_player(message):
 	tip=message
 	tip_until=ticks+1.5
 
-func best_attack(v):
+func best_attack(v,options=paths):
 	if not actor or actor.spent or not b.can_target(actor,v):
 		return Rules.NONE
-	if b.in_range(actor.k,actor.p,v.p):
+	if options.has(actor.p) and b.can_act_from(actor,v,actor.p):
 		return actor.p
 	var best=Rules.NONE
 	var lowest=INF
-	for p in paths:
-		if not b.in_range(actor.k,p,v.p):
+	for p in options:
+		if not b.can_act_from(actor,v,p):
 			continue
 		# Prefer avoiding a counter, then cheap routes and defensive cover.
-		var counter=actor.k!=5 and v.k!=5 and b.in_range(v.k,v.p,p)
-		var cover=0 if actor.k==2 else Rules.DEF[b.tiles[p]]
+		var counter=actor.foe!=v.foe and b.in_range(v.k,v.p,p)
+		var cover=b.cover_percent(actor,p)*.1
 		var cost=0
-		for step in paths[p].slice(1):
+		for step in options[p].slice(1):
 			cost+=b.cost(actor.k,b.tiles[step])
 		var rank=int(counter)*1000+cost*10-cover
 		if rank<lowest:
@@ -363,9 +384,8 @@ func best_attack(v):
 
 # Replan within the original movement allowance. Retrace only the part of an
 # uncommitted route that diverges from the new path.
-func route_to(p):
-	var old_path=paths[actor.p]
-	var next_path=paths[p]
+func route_to(next_path):
+	var old_path=planned_path
 	var common=0
 	while common<mini(old_path.size(),next_path.size()) and old_path[common]==next_path[common]:
 		common+=1
@@ -373,28 +393,46 @@ func route_to(p):
 	route.reverse()
 	return route+next_path.slice(common)
 
+# Keep the longest part of the traced route that can still reach this tile
+# or a legal attack/support position within the original movement budget.
+func trace_drag(p):
+	var v=b.at(p)
+	if not paths.has(p) and best_attack(v)==Rules.NONE: return []
+	var prefix=drag_path.duplicate()
+	if prefix.is_empty(): prefix=planned_path.duplicate()
+	while prefix:
+		var remaining=Rules.MOVE[actor.k]
+		for step in prefix.slice(1): remaining-=b.cost(actor.k,b.tiles[step])
+		var last=prefix.back()
+		var before=prefix.slice(0,prefix.size()-1)
+		if (p==last and paths.has(p)) or b.can_act_from(actor,v,last):
+			return prefix
+		var options=b.paths(actor,remaining,last,before)
+		var dest=best_attack(v,options) if v and v!=actor else p
+		if options.has(dest): return before+options[dest]
+		prefix.pop_back()
+	return []
+
 func tile_tap(p,from_drag=false):
 	if not b.inside(p):
 		return
 	var v=b.at(p)
-	var viewing_enemy=not inspected_moves.is_empty()
 	clear_inspection()
-	if threat:
-		threat=false
-		refresh()
-	var destination=best_attack(v)
-	if viewing_enemy and v and v.foe and destination!=Rules.NONE:
-		inspect_tile(p)
-		return
+	var traced=trace_drag(p) if from_drag and dragging and not browsing else []
+	var destination=traced.back() if traced and v and v!=actor else best_attack(v)
 	if target and v==target and not from_drag:
 		commit()
 		return
 	if destination!=Rules.NONE:
-		target=null
-		if destination!=actor.p:
-			await walk(actor,route_to(destination))
 		target=v
 		preview=2
+		if destination!=actor.p:
+			approach_destination=destination
+			var next_path=traced if traced else paths[destination]
+			var arrived=await walk(actor,route_to(next_path))
+			approach_destination=Rules.NONE
+			if not arrived: return
+			planned_path=next_path
 		audio.fx("select",1.25)
 		refresh()
 		return
@@ -408,12 +446,14 @@ func tile_tap(p,from_drag=false):
 			select(v)
 		audio.fx("select")
 		return
-	if actor and paths.has(p) and not viewing_enemy:
+	if actor and paths.has(p):
 		target=null
-		await walk(actor,route_to(p))
-		refresh()
+		var next_path=traced if traced else paths[p]
+		if await walk(actor,route_to(next_path)):
+			planned_path=next_path
+			refresh()
 		return
-	if not v or v.foe:
+	if actor and (not v or v.foe):
 		cancel_preview()
 	else:
 		target=null
@@ -425,32 +465,61 @@ func wait_for(seconds):
 func walk(u,route):
 	var old=state
 	state="moving"
-	active_path=route
 	var body=world.actors[b.units.find(u)][0]
 	var model=world.character(u)
 	model.move()
 	for j in range(1,route.size()):
 		model.face(route[j]-u.p)
 		var dest=world.point(route[j])
-		var t=create_tween()
-		t.tween_property(body,"position",dest,0.114/speed).set_trans(Tween.TRANS_SINE)
+		walk_step=create_tween()
+		walk_step.tween_property(body,"position",dest,0.114/speed).set_trans(Tween.TRANS_SINE)
+		walk_step.finished.connect(walk_step_ended.emit.bind(true),CONNECT_ONE_SHOT)
 		audio.fx("step",0.92+0.07*j)
-		await t.finished
+		var completed=await walk_step_ended
+		walk_step=null
+		if not completed:
+			model.rest()
+			state=old
+			return false
 		u.p=route[j]
 	model.rest()
-	active_path=[]
 	state=old
+	return true
+
+func reposition(u,v):
+	var ends=b.support_positions(u,v,u.p)
+	if not ends: return
+	var motion=create_tween().set_parallel()
+	for pair in [[u,ends[0]],[v,ends[1]]]:
+		var unit=pair[0]
+		if unit.p==pair[1]: continue
+		var model=world.character(unit)
+		model.face(pair[1]-unit.p)
+		model.move()
+		motion.tween_property(world.actors[b.units.find(unit)][0],"position",world.point(pair[1]),.24/speed).set_trans(Tween.TRANS_SINE)
+	audio.fx("step")
+	await motion.finished
+	b.resolve(u,v,2)
+	world.character(u).rest()
+	world.character(v).rest()
+	world.sync()
 
 func commit():
 	wait_unit=null
 	if state!="play" or not actor or actor.spent or inspected_moves:
 		return
+	if target and not b.can_act_from(actor,target,actor.p): return
 	remember_action()
+	if target and actor.foe==target.foe and actor.k!=5:
+		state="resolve"
+		await reposition(actor,target)
+		after_action()
+		return
 	if target:
 		state="arcade"
 		audio.fx("go")
 		audio.arcade=true
-		arcade.start(actor,target,false,true)
+		arcade.start(actor,target,false,true,4 if actor.k==5 and target.foe!=actor.foe else actor.k)
 		return
 	actor.spent=true
 	world.character(actor).acknowledge(true)
@@ -462,10 +531,10 @@ func burst(p,col,count=16):
 		var vel=Vector2.RIGHT.rotated(randf()*TAU)*randf_range(60,260)
 		particles.append([center(p),vel,0.48,col])
 
-func popup(p,s,grade):
+func popup(p,s,grade,color=null):
 	var point=center(p)+Vector2(0,-48 if p.y>0 else 24)
 	point.x=clampf(point.x,69,651)
-	floaters.append([point,str(s),RESULT_COLORS[grade],.87,grade])
+	floaters.append([point,str(s),RESULT_COLORS[grade] if color==null else color,.87,grade])
 
 func finish_arcade(grade):
 	if arcade.practice:
@@ -497,7 +566,8 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	var struck=victim.get_parent()
 	var start=body.position
 	var home=struck.position
-	var heal=u.k==5
+	var heal=u.foe==v.foe
+	var strike_class=4 if u.k==5 and not heal else u.k
 	var crit=grade==3
 	var axis=Vector2(v.p-u.p).normalized()
 	var direction=Vector3(axis.x,0,axis.y*World.Z)
@@ -512,7 +582,7 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	var recover=(.55 if lethal else (.45 if crit else .36))/speed
 	source.face(v.p-u.p,true)
 	victim.face(u.p-v.p,true)
-	strike_fx=StrikeFX.new(center(u.p),center(v.p),u,grade)
+	strike_fx=StrikeFX.new(center(u.p),center(v.p),u,grade,strike_class)
 	if in_flight:
 		# Carry the existing shot through the map reveal without a second draw.
 		strike_fx.phase=1.18
@@ -535,7 +605,7 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	await windup.finished
 	if not in_flight:
 		if u.k in [1,3]: source.strike(travel+.18/speed,crit)
-		audio.fx(["slice","hoof","wing","release","crystal","heartbeat"][u.k],1.12 if crit else 1.0)
+		audio.fx(["slice","hoof","wing","release","crystal","heartbeat"][strike_class],1.12 if crit else 1.0)
 	var rush=create_tween().set_parallel()
 	rush.tween_property(strike_fx,"phase",2.0,travel)
 	var advance=[.42,.56,.50,.05,.09,.04][u.k]
@@ -545,7 +615,7 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	await rush.finished
 	b.apply_hit(v,amount,heal)
 	victim.react(amount,heal,lethal,crit,recover)
-	audio.fx("miss" if not amount else ("crit" if crit or heal else "hit"),[.91,1.04,1.19][u.e])
+	audio.fx("miss" if not amount else ("crit" if crit or heal else "hit"),[.91,1.04,1.19,1.0][u.e])
 	if amount:
 		burst(v.p,ELEMENT[u.e],21 if crit else 10)
 	popup(v.p,("+" if heal else "−")+str(amount) if amount else "Miss",grade if amount else 0)
@@ -564,8 +634,8 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 		victim.rest()
 
 func end_check():
-	var enemies=b.living(true).any(func(u): return u.k!=5)
-	var allies=b.living(false).any(func(u): return u.k!=5)
+	var enemies=b.living(true).size()>0
+	var allies=b.living(false).size()>0
 	if enemies and allies:
 		return false
 	result="Victory" if allies else "Defeat"
@@ -594,7 +664,6 @@ func enemy_turn():
 	state="enemy"
 	for ally in b.living(false): ally.spent=false
 	world.sync()
-	threat=false
 	target=null
 	actor=null
 	paths.clear()
@@ -603,7 +672,7 @@ func enemy_turn():
 		var enemy=world.character(foe)
 		enemy.play("Skeletons_Taunt",.55/speed)
 		enemy.player.queue("Skeletons_Idle")
-	announce_turn(true)
+	start_turn(true)
 	await wait_for(.58)
 	for u in b.living(true):
 		if u.hp<=0:
@@ -615,7 +684,10 @@ func enemy_turn():
 			target=choice[1]
 			preview=2
 			await wait_for(.28)
-			await resolve(u,target,2)
+			if u.foe==target.foe and u.k!=5:
+				await reposition(u,target)
+			else:
+				await resolve(u,target,2)
 			target=null
 		u.spent=true
 		world.sync()
@@ -626,7 +698,7 @@ func enemy_turn():
 		u.spent=false
 	b.round_no+=1
 	state="play"
-	announce_turn(false)
+	start_turn(false)
 	select(b.living(false)[0])
 
 func open_menu():
@@ -675,9 +747,10 @@ func menu_input(pos):
 	for i in 4:
 		if absf(pos.y-(492+102*i))<49:
 			if pos.x>489:
-				draft_e[i]=(draft_e[i]+1)%3
+				draft_e[i]=(draft_e[i]+1)%b.element_count(draft[i])
 			else:
 				draft[i]=(draft[i]+(5 if pos.x<240 else 1))%6
+				draft_e[i]%=b.element_count(draft[i])
 			audio.fx("step")
 			return
 	if pos.y>854 and pos.y<945:
@@ -689,9 +762,6 @@ func menu_input(pos):
 	for i in 3:
 		if not battle_button(i).has_point(pos): continue
 		if i==0 and board_seed==0: return
-		if draft.count(5)==4:
-			notify_player("Choose an attacker")
-			return
 		roster=draft.duplicate()
 		elements=draft_e.duplicate()
 		board_seed+=i-1
@@ -745,7 +815,6 @@ func tap(pos):
 			0:
 				open_undo()
 			1:
-				clear_inspection()
 				threat=not threat
 				refresh()
 			2:
@@ -757,13 +826,18 @@ func tap(pos):
 	if not dragging and actor and not actor.spent and p==actor.p and cell(pressed)==p:
 		if prior==actor and wait_tile==p and ticks-wait_time<=WAIT_WINDOW:
 			target=null
-			threat=false
 			commit()
 			return
 		wait_unit=actor
 		wait_tile=p
 		wait_time=ticks
 	tile_tap(p,dragging)
+
+func leave_enemy_press(p):
+	cancel_preview()
+	browsing=true
+	dragging=true
+	if b.inside(p): inspect_tile(p)
 
 func _input(event):
 	if event is InputEventMouse: event=make_input_local(event)
@@ -792,40 +866,70 @@ func _input(event):
 			pressed=event.position
 			browsing=false
 			drag_unit=null
+			drag_path=[]
 			pointer_down=true
-			ignores_release=state not in ["play","confirm","menu","practice","over"]
 			hold_time=0.0
-			if state=="play":
-				var p=cell(pressed)
-				var u=b.at(p)
-				inspection_at_press=inspecting
-				if u and not u.foe and not u.spent:
+			var p=cell(pressed)
+			var u=b.at(p)
+			var planning=state in ["play","moving"] and actor and not actor.foe and b.inside(p)
+			var can_target=planning and u and best_attack(u)!=Rules.NONE
+			var outside_plan=planning and not paths.has(p) and (not u or (u.foe and not can_target))
+			if state=="moving" and walk_step and outside_plan:
+				walk_step.kill()
+				walk_step_ended.emit(false)
+			ignores_release=state not in ["play","confirm","menu","practice","over"]
+			if state=="play" and b.inside(p):
+				if outside_plan: cancel_preview()
+				if can_target and u.foe:
+					pressed_enemy=u
+					confirming_press=target==u
+					wait_unit=null
+					clear_inspection()
+					if not confirming_press: tile_tap(p,true)
+				elif u and not u.foe and not u.spent:
 					drag_unit=u
-					if u!=actor and best_attack(u)==Rules.NONE:
+					if u!=actor and not can_target:
 						if actor: actor.p=origin
 						select(u)
-				elif b.inside(p):
+				elif can_target:
+					clear_inspection()
+				else:
 					inspect_tile(p)
 		else:
 			if not pointer_down:
 				return
 			pointer_down=false
-			if browsing:
+			if pressed_enemy:
+				var p=cell(event.position)
+				if p!=pressed_enemy.p:
+					if paths.has(p) or best_attack(b.at(p))!=Rules.NONE:
+						var unit=actor
+						cancel_preview()
+						select(unit)
+						tile_tap(p,true)
+					else:
+						leave_enemy_press(p)
+				elif confirming_press:
+					commit()
+				pressed_enemy=null
+				confirming_press=false
+			elif browsing:
 				finish_browse(cell(event.position))
 			elif hold_time<0:
-				clear_inspection()
+				if actor: clear_inspection()
 				wait_unit=null
 			elif dragging and not b.inside(cell(event.position)):
 				wait_unit=null
 			elif not ignores_release:
-				# A tap still resolves against the selection that preceded the press preview.
-				if state=="play" and drag_unit==null and b.inside(cell(pressed)):
-					inspect_tile(inspection_at_press)
 				tap(event.position)
 			dragging=false
 			browsing=false
 			drag_unit=null
 			hover=Rules.NONE
+	elif event is InputEventMouseMotion and pointer_down and pressed_enemy:
+		var p=cell(event.position)
+		if p!=pressed_enemy.p and not paths.has(p) and best_attack(b.at(p))==Rules.NONE:
+			leave_enemy_press(p)
 	elif event is InputEventMouseMotion and pointer_down and undo_rect().has_point(pressed):
 		if not undo_rect().has_point(event.position): pointer_down=false
 	elif event is InputEventMouseMotion and pointer_down and state=="play" and not ignores_release:
@@ -841,7 +945,12 @@ func _input(event):
 				if drag_unit!=actor:
 					if actor: actor.p=origin
 					select(drag_unit)
-		hover=cell(event.position)
+		var p=cell(event.position)
+		if p==hover: return
+		hover=p
+		if not browsing:
+			var traced=trace_drag(p)
+			if traced: drag_path=traced
 		if browsing and b.inside(hover): inspect_tile(hover)
 
 func _process(dt):
@@ -855,7 +964,7 @@ func _process(dt):
 			self_modulate.a=1.0-smoothstep(.05,.62,arcade.entry_time/arcade.ENTRY_TIME)
 		return
 	self_modulate.a=1.0
-	if state=="play" and pointer_down and not dragging and hold_time>=0 and b.inside(cell(pressed)):
+	if state=="play" and pointer_down and not pressed_enemy and not dragging and hold_time>=0 and b.inside(cell(pressed)):
 		hold_time+=dt
 		if hold_time>0.44:
 			inspect_tile(cell(pressed))
@@ -898,21 +1007,26 @@ func stats(u):
 	hp_bar(167,card_top+54,518,u)
 	var magical=u.k in [4,5]
 	var icons=["magic" if magical else "sword","shield","ward","terrain_def","skill"]
-	var values=[str(u.s[2 if magical else 1]),str(u.s[3]),str(u.s[4]),"+"+str(b.terrain_defense(u)),str(u.s[5])]
+	var values=[str(u.s[2 if magical else 1]),str(b.defense(u,false)),str(b.defense(u,true)),str(b.cover_percent(u))+"%",str(u.s[5])]
 	for i in icons.size():
 		var x=186+109*i
 		icon(icons[i],x,card_top+94,.77,DIM)
 		text_at(values[i],x+28,card_top+94,26,INK,1)
 
 func forecast():
-	var f=b.forecast(actor,target,preview)
 	avatar(actor.k,actor.e,60,card_top+63,.84,actor.foe)
 	avatar(target.k,target.e,660,card_top+63,.84,target.foe)
+	var friendly=actor.foe==target.foe
+	if friendly and actor.k!=5:
+		text_at(Rules.SUPPORT[actor.k],360,card_top+47,36)
+		text_at(Rules.CLASSES[actor.k]+"  →  "+Rules.CLASSES[target.k],360,card_top+92,24,DIM)
+		return
+	var f=b.forecast(actor,target,preview,approach_destination)
 	var a=maxi(0,actor.hp-f[1])
-	var t=clampi(target.hp+(1 if actor.k==5 else -1)*f[0],0,target.s[0])
+	var t=clampi(target.hp+(1 if friendly else -1)*f[0],0,target.s[0])
 	text_at(str(actor.hp)+" → "+str(a),232,card_top+26,30)
 	text_at(str(target.hp)+" → "+str(t),488,card_top+26,30)
-	icon("heal" if actor.k==5 else "fight",360,card_top+25,.77,MINT if actor.k==5 else CORAL)
+	icon("heal" if friendly else "fight",360,card_top+25,.77,MINT if friendly else CORAL)
 	hp_bar(126,card_top+47,208,actor,a)
 	hp_bar(386,card_top+47,208,target,t)
 	for i in 4:
@@ -921,14 +1035,17 @@ func forecast():
 		if on:
 			box(x-57,card_top+68,114,54,INK,16)
 		var c=MILK if on else DIM
-		icon(["miss","shield","heal" if actor.k==5 else "sword","star"][i],x-21,card_top+94,.62,c)
+		icon(["miss","shield","heal" if friendly else "sword","star"][i],x-21,card_top+94,.62,c)
 		text_at(b.power(actor,target,i),x+14,card_top+94,23,c)
 
 func terrain_card(tile):
 	terrain_portrait(tile,79,card_top+64)
 	text_at(Rules.TERRAIN[tile],166,card_top+30,34,INK,1)
 	icon("terrain_def",565,card_top+30,.81,DIM)
-	text_at("+"+str(Rules.DEF[tile]),624,card_top+30,27,INK)
+	text_at(str(Rules.COVER_PERCENT[tile])+"%",624,card_top+30,27,INK)
+	if tile==Rules.FORTRESS:
+		icon("heal",388,card_top+30,.81,DIM)
+		text_at("+"+str(Rules.FORTRESS_HEAL),447,card_top+30,27,INK)
 	box(166,card_top+53,518,3,Color("d8dfcf"),2)
 	for i in 3:
 		var x=166+177*i
@@ -946,7 +1063,7 @@ func hud():
 			stats(u)
 		else:
 			terrain_card(b.tiles[inspecting])
-	elif actor and target and not strike_fx and state not in ["resolve","over"]:
+	elif actor and target and (not pressed_enemy or confirming_press) and not strike_fx and state not in ["resolve","over"]:
 		forecast()
 	elif actor:
 		stats(actor)
@@ -967,7 +1084,7 @@ func hud():
 			box(x-45,1277+bottom_extra,90,86,CORAL,25)
 			col=MILK
 		if i==2 and enabled and action:
-			box(x-49,1277+bottom_extra,98,86,INK if not target else (MINT if actor.k==5 else CORAL),27)
+			box(x-49,1277+bottom_extra,98,86,INK if not target else (MINT if target.foe==actor.foe else CORAL),27)
 			col=MILK
 		icon(["undo","eye","check" if action else "next","menu"][i],x,1320+bottom_extra,1.16,col)
 
@@ -1011,83 +1128,71 @@ func draw_menu():
 		var p=button.get_center()
 		text_at(["Previous","Replay","Next"][i],p.x,p.y,26,Color("879c9e") if muted else (INK if i==2 else MILK))
 
-func range_edges(cells,color):
-	for p in cells:
-		for dir in Rules.DIR:
-			if cells.has(p+dir):
-				continue
-			var edge=center(p)+Vector2(dir)*tile_size*.48
-			var side=Vector2(dir).orthogonal()*tile_size*.49
-			draw_line(edge-side,edge+side,color,3.5,true)
+func route_arrow(cells,color,offset=0.0):
+	if cells.size()<2: return
+	var points=PackedVector2Array()
+	for cell_pos in cells: points.append(center(cell_pos))
+	var first_dir=points[0].direction_to(points[1])
+	var heading=points[-2].direction_to(points[-1])
+	if offset:
+		for i in points.size(): points[i]+=heading.orthogonal()*offset
+	points[0]+=first_dir*tile_size*.24
+	var tip=points[-1]-heading*tile_size*.24
+	var base=tip-heading*tile_size*.19
+	points[-1]=base
+	stroke(points,INK,tile_size*.16)
+	stroke(points,color,tile_size*.10)
+	var side=heading.orthogonal()*tile_size*.13
+	shape([tip,base+side,base-side],INK)
+	shape([tip-heading*3,base+side*.69,base-side*.69],color)
 
 func draw_ranges():
-	var unit=b.at(inspecting) if inspected_moves else actor
-	var support=unit and unit.k==5
 	var moves=inspected_moves if inspected_moves else paths
-	var attacks=inspected_reach if inspected_moves else reach
-	var outer=attacks.duplicate()
 	for p in moves:
-		outer[p]=true
 		if not b.at(p):
 			draw_circle(center(p),5,Color("effffae0"))
-	for p in attacks:
-		if moves.has(p):
-			continue
-		var r=center(p)+Vector2(-.39,.35)*tile_size
-		for i in 3:
-			var start=r+Vector2(i*9,0)
-			draw_line(start,start+Vector2(10,-10),Color("ffffcfda"),3,true)
-	range_edges(outer,Color("28d69f") if support else Color("f25554"))
-	range_edges(moves,Color("278ce6"))
-	if threat and not inspected_moves:
-		range_edges(danger,Color("93376c"))
 
 func _draw():
 	if state=="arcade" and not arcade.entering:
 		return
+	var arrows=[]
 	if arcade.entering or state in ["play","confirm"] or (state=="moving" and actor and not actor.foe) or (state in ["menu","practice"] and menu_return=="play"):
 		draw_ranges()
 	if state=="play" or arcade.entering:
 		if actor and inspecting==Rules.NONE:
 			bracket(actor.p,MILK)
 		if dragging and not browsing and actor and b.inside(hover):
-			var dest=best_attack(b.at(hover))
-			if dest==Rules.NONE and paths.has(hover):
-				dest=hover
-			var pts=[]
-			if dest!=Rules.NONE:
-				for p in route_to(dest):
-					pts.append(center(p))
-			if pts.size()>1:
-				# Keep the first segment clear of the selected unit's face.
-				pts[0]=pts[0].move_toward(pts[1],42)
-				var heading=pts[-2].direction_to(pts[-1])
-				stroke(pts,INK,13)
-				stroke(pts,MILK,7)
-				var tip_pos=pts[-1]+heading*10
-				shape([tip_pos,tip_pos-heading*26+heading.orthogonal()*16,tip_pos-heading*26-heading.orthogonal()*16],INK)
-				shape([tip_pos-heading*5,tip_pos-heading*22+heading.orthogonal()*10,tip_pos-heading*22-heading.orthogonal()*10],MILK)
-			if dest!=Rules.NONE:
-				bracket(dest,MILK)
+			var hovered_unit=b.at(hover)
+			if drag_path and (paths.has(hover) or b.can_act_from(actor,hovered_unit,drag_path.back())):
+				if hovered_unit and hovered_unit!=actor:
+					bracket(hover,SUPPORT_CURSOR if hovered_unit.foe==actor.foe else SUN)
+				arrows.append([route_to(drag_path),MILK,0.0])
+				bracket(drag_path.back(),MILK)
 	if state=="enemy" and actor:
 		bracket(actor.p,CORAL)
-	if state=="play" and target and inspecting==Rules.NONE and not dragging:
-		bracket(target.p,MINT if actor.k==5 else SUN)
-		var m=center(target.p)
-		var d=(center(actor.p)-m).normalized()
-		var a=m+d*54
-		shape([a-d*9,a+d*9+d.orthogonal()*13,a+d*9-d.orthogonal()*13],MILK)
+	if pressed_enemy:
+		bracket(pressed_enemy.p,SUN)
+	elif (state=="play" or approach_destination!=Rules.NONE) and target and inspecting==Rules.NONE and not dragging:
+		bracket(target.p,SUPPORT_CURSOR if target.foe==actor.foe else SUN)
+		if actor.foe==target.foe and actor.k!=5:
+			var ends=b.support_positions(actor,target,actor.p)
+			for i in ends.size():
+				var start=[actor.p,target.p][i]
+				if ends[i]==start: continue
+				arrows.append([[start,ends[i]],SUPPORT_CURSOR,tile_size*.11 if actor.k==0 else 0.0])
+				bracket(ends[i],SUPPORT_CURSOR)
 	if inspecting!=Rules.NONE:
 		bracket(inspecting,MILK)
 	for u in b.units:
 		if u.hp<=0:
 			continue
 		var pos=center(u.p)
-		if state=="moving" and u==actor:
+		var supporting=target and actor and actor.k!=5 and actor.foe==target.foe and state in ["resolve","enemy"]
+		if (state=="moving" and u==actor) or (supporting and (u==actor or u==target)):
 			pos=world.camera.unproject_position(world.actors[b.units.find(u)][0].position)
 			pos=to_local(pos)-Vector2(0,tile_size*World.FOOT_Y)
 		var x=pos.x
-		var y=pos.y+.35*tile_size
+		var y=pos.y+.30*tile_size
 		box(x-33,y-4,66,11,INK,6)
 		box(x-30,y-1,60.0*u.hp/u.s[0],5,CORAL if u.foe else MINT,3)
 		disk(x-32,y-6,16,INK)
@@ -1096,8 +1201,7 @@ func _draw():
 		if u.spent:
 			disk(x+25,y-17,13,INK)
 			icon("check",x+25,y-17,.47,MILK)
-		if u.foe:
-			shape([Vector2(x-10,y+9),Vector2(x+10,y+9),Vector2(x,y+16)],Color("a13b43"))
+	for arrow in arrows: route_arrow(arrow[0],arrow[1],arrow[2])
 	if strike_fx: strike_fx.draw(self)
 	for a in particles:
 		draw_circle(a[0],a[2]*13,a[3])
@@ -1139,7 +1243,7 @@ func _draw():
 	if undo_steps: draw_undo()
 
 func draw_turn_streaks(y,elapsed,accent,dark,alpha):
-	box(0,y-36,720,72,Color(dark,alpha*.60))
+	box(0,y-BANNER_HEIGHT*.5,720,BANNER_HEIGHT,Color(dark,alpha*.60))
 	for lane in 8:
 		var seed=lane*7
 		var length=60.0+(seed%5)*19
@@ -1158,6 +1262,38 @@ func draw_turn_streaks(y,elapsed,accent,dark,alpha):
 				Vector2(x,height),Vector2(x-6,height+half_width)])
 			draw_polygon(points,PackedColorArray([tail,head,head,head]))
 
+func turn_checker_color(dark,accent,alpha,t,lit):
+	var contrast=smoothstep(0.0,.50,t)
+	var opacity=.97*(1.0-smoothstep(.26,1.0,t))
+	var tint=dark.lerp(accent,.42*contrast) if lit else dark
+	return Color(tint,alpha*opacity*(1.0 if lit else 1.0-.77*contrast))
+
+func draw_turn_gradient(x0,x1,y,h,inner,outer):
+	draw_polygon(PackedVector2Array([Vector2(x0,y),Vector2(x1,y),Vector2(x1,y+h),Vector2(x0,y+h)]),
+		PackedColorArray([inner,outer,outer,inner]))
+
+func draw_turn_panel(c,dark,accent,alpha):
+	const ROWS=6
+	const COLUMNS=7
+	var cell_size=BANNER_HEIGHT/ROWS
+	var half_core=182.0
+	var top=c.y-BANNER_HEIGHT*.5
+	box(c.x-half_core,top,2*half_core,BANNER_HEIGHT,Color(dark,alpha*.97))
+	for column in COLUMNS:
+		for row in ROWS:
+			var lit=(row+column)%2==0
+			var inner=turn_checker_color(dark,accent,alpha,float(column)/COLUMNS,lit)
+			var outer=turn_checker_color(dark,accent,alpha,float(column+1)/COLUMNS,lit)
+			for side in [-1,1]:
+				var x=c.x+side*(half_core+column*cell_size)
+				draw_turn_gradient(x,x+side*cell_size,top+row*cell_size,cell_size,inner,outer)
+	var rim=Color(accent,alpha)
+	for y in [top,top+BANNER_HEIGHT-3]:
+		box(c.x-half_core,y,2*half_core,3,rim)
+		for side in [-1,1]:
+			var x=c.x+side*half_core
+			draw_turn_gradient(x,x+side*COLUMNS*cell_size,y,3,rim,Color(accent,0))
+
 func draw_turn_banner():
 	var age=(ticks-banner_started)/BANNER_LENGTH
 	if age<0 or age>=1: return
@@ -1168,13 +1304,10 @@ func draw_turn_banner():
 	var y=(1400.0+bottom_extra+safe_bottom)*.5
 	var accent=Color("ff705e") if enemy_banner else Color("64bdff")
 	var dark=Color("832c40") if enemy_banner else Color("204879")
-	var line=Color(accent,alpha)
 	draw_turn_streaks(y,ticks-banner_started,accent,dark,alpha)
 	var x=360-130*(1.0-arrive)+180*leave
 	var c=Vector2(x,y)
-	shape([c+Vector2(-164,-42),c+Vector2(195,-42),c+Vector2(164,42),c+Vector2(-195,42)],Color(dark,alpha*.97))
-	draw_line(c+Vector2(-164,-42),c+Vector2(195,-42),line,4,true)
-	draw_line(c+Vector2(-195,42),c+Vector2(164,42),line,4,true)
+	draw_turn_panel(c,dark,accent,alpha)
 	draw_string(banner_font,c+Vector2(-170,17),"Enemy Turn" if enemy_banner else "Player Turn",HORIZONTAL_ALIGNMENT_CENTER,340,48,Color(MILK,alpha))
 
 func draw_undo():
