@@ -107,7 +107,8 @@ func ground(p,t):
 			if data!=null and data.rng.seed==0:
 				if p==Vector2i(4,5): yaw+=PI/4
 				if p==Vector2i(2,8): pos+=Vector3(.021,0,-.083)
-			var cliff=place(peak,pos+Vector3(0,0,.20),Vector3(.90/width,.75/bounds.size.y,1.05/width),yaw)
+			# The base sits centered on its tile. The peak may rise past the tile above.
+			var cliff=place(peak,pos,Vector3(.90/width,.75/bounds.size.y,1.05/width),yaw)
 			var center=bounds.get_center()
 			cliff.position-=cliff.basis*Vector3(center.x,bounds.position.y,center.z)
 			if data!=null: ambience.add_cliff(cliff,p)

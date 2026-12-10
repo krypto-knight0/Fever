@@ -43,6 +43,25 @@ func enter():
 	sky_material.set_shader_parameter("sun_at",Vector2((360.0+sun_x*100.0)/720.0,330.0/1400.0))
 	stage.env.background_color=sky_color
 
+# Points the stage's sun so shadows fall straight away from the sun painted in
+# the sky. The painted suns sit low, and shadows that long would swallow the
+# ground, so the light climbs to at least SUN_RISE while keeping its heading.
+const SUN_RISE=.5
+func shine_from(sun:Vector3):
+	var toward=sun.normalized()
+	var away=Vector2(-toward.x,-toward.z).normalized()
+	var rise=maxf(asin(toward.y),SUN_RISE)
+	var travel=Vector3(away.x*cos(rise),-sin(rise),away.y*cos(rise))
+	stage.light_source.basis=Basis.looking_at(travel,Vector3.UP)
+	# The flat shadows painted under figures follow the same heading on screen.
+	var across=stage.camera.basis.inverse()*travel
+	stage.shadow_lean=clampf(across.x/maxf(absf(travel.y),.1),-.8,.8)
+
+# The direction of the sun painted on a flat sky, seen through a camera whose
+# vertical half view spans 700 canvas pixels at this distance.
+func painted_sun(distance):
+	return (stage.camera.basis*Vector3(sun_x*100.0,700.0-330.0,-distance)).normalized()
+
 # How fast the painted clouds slide by, in shares of the whole sky per second.
 func breeze():
 	return arcade.t*.0022

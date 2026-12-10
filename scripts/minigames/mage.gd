@@ -8,7 +8,6 @@ const REWARD="crystal"
 const FINISH_CUE="crystal"
 const GOAL="Match three gems in a row"
 const CUE="Drag a gem to line up three"
-const PC_CUE="WASD move  ·  Space to pick up or drop"
 const SCENE=preload("res://scripts/minigames/mage_scene.gd")
 const GEM_CELL=104
 const SWAP_CAP=8
@@ -17,7 +16,6 @@ const GEM=[Color("fb7252"),Color("459de9"),Color("32c28d"),Color("b077e7"),Color
 var gems=[]
 var picked=-1
 var swapped=false
-var gem_cursor=14
 var matched_gems=[]
 
 func prepare():
@@ -149,20 +147,6 @@ func cascade():
 		if arcade.result>=0:
 			break
 
-func move_gem_cursor(dir):
-	var p=gem_pos(gem_cursor)+dir*GEM_CELL
-	var idx=gem_idx(p)
-	if idx<0:
-		return
-	gem_cursor=idx
-	arcade.pointer=p
-	if picked>=0:
-		exchange(p)
-
-func before_press():
-	if arcade.keyboard and picked>=0:
-		cascade()
-
 func press_at(p):
 	picked=gem_idx(p)
 
@@ -171,25 +155,6 @@ func release_at(_p):
 
 func drag_to(p):
 	exchange(p)
-
-func key_pressed(key,dir):
-	if key==KEY_SPACE:
-		arcade.repeat_key=0
-		if picked<0:
-			picked=gem_cursor
-			arcade.pointer=gem_pos(picked)
-			arcade.sound.emit("step")
-		else:
-			cascade()
-	else:
-		move_gem_cursor(dir)
-		arcade.repeat_key=key
-		arcade.repeat_delay=.23
-
-func keyboard_tick(_axis,_dt):
-	if arcade.repeat_key!=0 and arcade.repeat_delay<=0:
-		move_gem_cursor(arcade.DIRECTIONS[arcade.repeat_key])
-		arcade.repeat_delay=.105
 
 func draw_flourish(canvas,u):
 	var color=canvas.ELEMENT[arcade.player.e]
@@ -231,9 +196,5 @@ func draw():
 		else:
 			p.y+=arcade.fx.fall_offset(i)
 		arcade.icon(["0","1","2","star","shield"][gems[i]],p.x,p.y,.82,arcade.MILK)
-	if arcade.keyboard:
-		var p=gem_pos(gem_cursor)
-		var rect=Rect2(p-Vector2(48,48),Vector2(96,96))
-		arcade.draw_rect(rect,arcade.GOLD if picked>=0 else arcade.MILK,false,6,true)
 	if combo>=2:
 		arcade.text_at("×"+str(combo),360,gem_board().end.y+110,roundi(50+arcade.fx.pop*53),arcade.SUN)

@@ -11,7 +11,7 @@ const FORTRESS = 5
 const FORTRESS_HEAL = 10
 const TERRAIN = ["Grass","Forest","Mountain","Water","Bridge","Fortress"]
 const COVER_PERCENT = [0,20,30,0,0,30]
-const MOVE = [2,3,2,2,2,2]
+const MOVE = [2,3,3,2,2,2]
 const MIN = [1,1,1,2,1,1]
 const MAX = [1,1,1,3,2,2]
 const STATS = [[28,13,3,8,5,6],[26,14,3,7,4,5],[24,12,4,7,5,8],[22,13,3,4,5,7],[21,4,15,3,8,6],[23,4,13,5,8,8]]
@@ -115,9 +115,10 @@ func cost(k,t):
 		return 1
 	if t==3 or (t==2 and k==1):
 		return 999
-	if k==1 and t==1:
-		return 3
-	return [1,2,2,999,1,1][t]
+	# Forest slows only cavalry. Foot units cross it at the normal cost.
+	if t==1:
+		return 2 if k==1 else 1
+	return [1,1,2,999,1,1][t]
 
 func paths(u,limit=-1,start=NONE,excluded=[]):
 	if limit==-1:

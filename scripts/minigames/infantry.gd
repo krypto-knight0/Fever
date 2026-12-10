@@ -8,10 +8,20 @@ const REWARD="slice"
 const FINISH_CUE="slice"
 const GOAL="Break the shields and avoid the saws"
 const CUE="Swipe through several at once"
-const PC_CUE="WASD move  ·  Space per swipe"
 const SCENE=preload("res://scripts/minigames/infantry_scene.gd")
 const SHIELD_COLORS=[Color("f5b550"),Color("90c4dc"),Color("ffc969")]
 const SWIPE_TIME=.36
+const View=preload("res://scripts/minigames/archery_view.gd")
+const CANVAS_CENTER=Vector2(360,700)
+# A real 3D meadow through a lens, high over the warrior's shoulder, looking down
+# -z without turning. Shields fly on a touch plane this far in front of the eye.
+const EYE=Vector3(0,3.0,5.0)
+const LENS=760.0
+const HORIZON=360.0
+const TOUCH_DEPTH=1.4
+# Where the enemy and the warrior stand on the canvas.
+const ENEMY_SCREEN=Vector2(410,718)
+const HERO_SCREEN=Vector2(30,1470)
 # Each round reshuffles the last round's order.
 static var wave_sizes=[2,3,2,3,2]
 var swipe_left=0.0
@@ -22,8 +32,9 @@ var combo_time=0.0
 var trail=[]
 var next_spawn=0.0
 var spawned=0
-var cursor=Vector2(360,650)
-
+var view=View.new(EYE,LENS,HORIZON)
+var follow_zoom=1.0
+var follow_center=CANVAS_CENTER
 func prepare():
 	for i in range(wave_sizes.size()-1,0,-1):
 		var j=arcade.rng.randi_range(0,i)
@@ -31,6 +42,17 @@ func prepare():
 		wave_sizes[i]=wave_sizes[j]
 		wave_sizes[j]=count
 	spawn_slice()
+
+# The point on the ground that shows at this canvas pixel.
+func ground_point(canvas):
+	return view.unproject(canvas,LENS*EYE.y/maxf(1.0,canvas.y-HORIZON))
+
+# A point on the touch plane, where the shields fly.
+func touch_point(canvas):
+	return view.unproject(canvas,TOUCH_DEPTH)
+
+func target_spot():
+	return ground_point(ENEMY_SCREEN)
 
 func slice_size():
 	return 89.0 if arcade.normal_reached() else 115.0
@@ -130,19 +152,7 @@ func update_flourish(layer):
 	if arcade.practice:
 		layer.modulate.a=1.0-smoothstep(.67,.76,arcade.finish_progress())
 
-func draw_flourish(canvas,u):
-	# The close-up shows the lead-in. Only Practice completes the arc here.
-	var sweep=smoothstep(.22,.78,u) if arcade.practice else .46*smoothstep(.28,.69,u)
-	if sweep<=.01: return
-	var color=canvas.ELEMENT[arcade.player.e]
-	var arc=PackedVector2Array()
-	for i in 19:
-		var along=lerpf(maxf(0,sweep-.55),sweep,i/18.0)
-		arc.append(Vector2(321,1238).bezier_interpolate(Vector2(322,930),Vector2(438,742),Vector2(656,820),along))
-	canvas.draw_polyline(arc,Color(color,.33),55,true)
-	canvas.draw_polyline(arc,color.lightened(.24),24,true)
-	canvas.draw_polyline(arc,canvas.MILK,9,true)
-	canvas.icon("star",arc[-1].x,arc[-1].y,1.42,canvas.MILK)
+# The finish has no painted swing of its own: the warrior's own slash shows it.
 
 func press_at(p):
 	begin_swipe(p)
@@ -154,46 +164,49 @@ func release_at(p):
 func drag_to(p):
 	slice(arcade.pointer,p)
 
-func keyboard_slice():
-	var left=cursor-Vector2(91,-19)
-	var right=cursor+Vector2(91,-19)
-	begin_swipe(left)
-	slice(left,right)
-	swipe_axis=Vector2.ZERO
-
-func key_pressed(key,_dir):
-	if key==KEY_SPACE:
-		keyboard_slice()
-
-func key_released(key):
-	if arcade.keyboard and key==KEY_SPACE: swipe_left=0
-
-func keyboard_tick(axis,dt):
-	var old=cursor
-	cursor=(cursor+axis*1130*dt).clamp(Vector2(12,167),Vector2(708,1365))
-	if arcade.keys.has(KEY_SPACE) and old!=cursor:
-		slice(old,cursor)
-
 func focus_lost():
 	arcade.down=false
 	swipe_left=0
+
+# One blade of light along the finger: widest at the finger, tapering to a point
+# behind, in a glow of the grade's color around a white-hot edge. It flares
+# with each shield it breaks.
+const SLASH_WIDTH=30.0
+const SLASH_LAYERS=[[2.4,.26,0.0],[1.4,.9,.18],[.48,1.0,1.0]]
+
+func draw_slash():
+	var n=trail.size()
+	if n<2: return
+	var grade=arcade.RESULT_COLORS[arcade.current_grade()]
+	var boost=1.0+.7*combo_time/.47
+	var points=[]
+	var widths=[]
+	for i in n:
+		var along=float(i)/(n-1)
+		points.append(trail[i][0])
+		widths.append(SLASH_WIDTH*boost*(trail[i][1]/.16)*(.15+.85*along))
+	for layer in SLASH_LAYERS:
+		var color=Color(grade.lerp(arcade.MILK,layer[2]),layer[1])
+		for i in range(1,n):
+			var a=points[i-1]
+			var b=points[i]
+			if a.distance_squared_to(b)<.25: continue
+			var side=(b-a).orthogonal().normalized()
+			var wa=widths[i-1]*layer[0]*.5
+			var wb=widths[i]*layer[0]*.5
+			arcade.shape([a+side*wa,b+side*wb,b-side*wb,a-side*wa],color)
+			# Opaque layers round off their joints; the soft glow would double up.
+			if layer[1]>=.9: arcade.disk(b.x,b.y,wb,color)
+	var head=points[-1]
+	arcade.disk(head.x,head.y,widths[-1]*.9,Color(arcade.MILK,.35*boost))
 
 func draw():
 	for o in items:
 		if o[2]<0:
 			arcade.icon("miss",o[0].x,o[0].y,1.08,arcade.CORAL)
-	for i in range(1,trail.size()):
-		var points=[trail[i-1][0],trail[i][0]]
-		arcade.stroke(points,Color(arcade.RESULT_COLORS[arcade.current_grade()],.78),trail[i][1]*145)
-		arcade.stroke(points,arcade.MILK,trail[i][1]*71)
+	draw_slash()
 	if combo>0 and combo_time>0:
 		var size=roundi(55+arcade.fx.pop*56)
 		var label="×%d"%combo
 		arcade.text_at(label,360,300,size,arcade.INK)
 		arcade.text_at(label,360,296,size,arcade.MILK)
-	if arcade.keyboard:
-		var line=[cursor-Vector2(91,-19),cursor+Vector2(91,-19)]
-		arcade.stroke(line,arcade.INK,13)
-		arcade.stroke(line,arcade.GOLD if swipe_left>0 else arcade.MILK,7)
-		arcade.draw_arc(cursor,21,0,TAU,28,arcade.INK,5,true)
-		arcade.draw_arc(cursor,21,0,TAU,28,arcade.MILK,2,true)

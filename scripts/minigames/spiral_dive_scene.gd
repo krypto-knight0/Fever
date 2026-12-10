@@ -29,8 +29,13 @@ const RING_NEXT=Color("ffcf59")
 const RING_LATER=Color("eafcff")
 const RING_PASSED=Color("7dffcf")
 const RING_MISSED=Color("ff655e")
+# The glow reaches this far past the ring, as a share of its radius.
+const GLOW_REACH=1.32
+# How fast the rings turn, clockwise as the flier sees them, in radians a second.
+const RING_SPIN=2.1
 var ground_material=ShaderMaterial.new()
 var ring_nodes=[]
+var glow_nodes=[]
 var haze=MeshInstance3D.new()
 var blade=ShaderMaterial.new()
 var patches=[]
@@ -44,14 +49,10 @@ var batches={}
 var previous_near=.05
 
 func _init():
-	sky_color=Color("a6def2")
-	mist_color=Color("c3e8f2")
-
-func unshaded(material):
-	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode=BaseMaterial3D.CULL_DISABLED
-	return material
+	# Seen from high up, the sky stays a deep blue down to a thin haze on the land.
+	sky_color=Color("76bbea")
+	sky_top=Color("2c7fd6")
+	mist_color=Color("a9d3ee")
 
 func build():
 	super()
@@ -79,13 +80,27 @@ func build():
 	torus.outer_radius=1.0
 	torus.rings=48
 	torus.ring_segments=8
+	var square=QuadMesh.new()
+	square.size=Vector2(2,2)
 	for i in Game.RING_COUNT:
 		var ring=MeshInstance3D.new()
 		ring.mesh=torus
-		ring.material_override=unshaded(StandardMaterial3D.new())
+		var band=ShaderMaterial.new()
+		band.shader=preload("res://scripts/shaders/dive_ring.gdshader")
+		ring.material_override=band
 		ring.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(ring)
 		ring_nodes.append(ring)
+		var glow=MeshInstance3D.new()
+		glow.mesh=square
+		var light=ShaderMaterial.new()
+		light.shader=preload("res://scripts/shaders/dive_ring_glow.gdshader")
+		light.set_shader_parameter("band",(torus.inner_radius+torus.outer_radius)*.5/GLOW_REACH)
+		light.render_priority=1
+		glow.material_override=light
+		glow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(glow)
+		glow_nodes.append(glow)
 	# Softens whatever is far away, over the whole screen. Rings draw after it.
 	haze.mesh=QuadMesh.new()
 	haze.mesh.size=Vector2(2,2)
@@ -301,11 +316,17 @@ func plant_clouds(rng):
 			placed+=1
 			add_scenery("cloud-big" if placed%3 else "cloud-small",big if placed%3 else small,cloud_material,false,at,Vector3(size,size*rng.randf_range(.62,.95),size)*.56,rng.randf()*TAU)
 
+func warm():
+	if not planted: plant_land()
+
 func enter():
 	super()
 	if not planted: plant_land()
 	sky_material.set_shader_parameter("dome",true)
 	sky_material.set_shader_parameter("sun_direction",SUN_DIRECTION)
+	sky_material.set_shader_parameter("clear_horizon",1.0)
+	sky_material.set_shader_parameter("horizon_haze",mist_color)
+	sky_material.set_shader_parameter("haze_band",.05)
 	var camera=stage.camera
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
 	camera.fov=72
@@ -315,7 +336,7 @@ func enter():
 	stage.light_source.light_energy=Settings.sun_energy(.7)
 	haze.visible=Settings.values.blur
 	Settings.thin_grass(patches[0])
-	stage.light_source.rotation_degrees=Vector3(-58,136,0)
+	shine_from(SUN_DIRECTION)
 
 func actors_ready():
 	stage.hero_meshes=stage.hero.find_children("*","MeshInstance3D",true,false)
@@ -384,20 +405,35 @@ func place_rings():
 		var ahead=i-game.next_ring
 		var fading=ring.state!=game.WAITING and age<RING_FADE
 		node.visible=fading or (ring.state==game.WAITING and ahead<VISIBLE_RINGS and arcade.result<0)
+		var glow=glow_nodes[i]
+		glow.visible=node.visible and Settings.values.particles
 		if not node.visible: continue
 		var frame=game.path_frame(ring.distance)
 		var radius=game.ring_radius(ring)
 		var color=RING_NEXT if ahead==0 else RING_LATER
 		var alpha=1.0 if ahead==0 else .86-.2*ahead
+		# The next ring breathes, so the eye finds it.
+		var flare=.35+.35*sin(arcade.fx.clock*7.0) if ahead==0 else 0.0
 		if fading:
 			var left=1.0-age/RING_FADE
 			color=RING_PASSED if ring.state==game.PASSED else RING_MISSED
 			alpha=left
+			flare=1.0
 			if ring.state==game.PASSED: radius*=1.0+.5*(1.0-left)
-		node.material_override.albedo_color=Color(color,alpha)
+		# Each ring starts its turn somewhere different, so they never line up.
+		var spin=arcade.fx.clock*RING_SPIN*(1.25 if ahead==0 else 1.0)+i*1.7
+		var band=node.material_override
+		band.set_shader_parameter("tint",Color(color,alpha))
+		band.set_shader_parameter("spin",spin)
+		var light=glow.material_override
+		light.set_shader_parameter("tint",Color(color,alpha*(1.0 if ahead==0 else .55)))
+		light.set_shader_parameter("spin",spin)
+		light.set_shader_parameter("flare",flare)
+		var at=game.world_point(ring.distance,ring.offset)
 		# A torus lies around its Y axis, which here runs along the path.
-		var basis=Basis(frame[0],frame[2],frame[1]).scaled(Vector3.ONE*radius)
-		node.transform=Transform3D(basis,game.world_point(ring.distance,ring.offset))
+		node.transform=Transform3D(Basis(frame[0],frame[2],frame[1]).scaled(Vector3.ONE*radius),at)
+		# The glow's square faces back along the path, with x right and y up.
+		glow.transform=Transform3D(Basis(frame[0],frame[1],-frame[2]).scaled(Vector3.ONE*radius*GLOW_REACH),at)
 
 func place_sky():
 	var eye=stage.camera.global_position

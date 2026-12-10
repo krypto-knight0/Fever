@@ -15,6 +15,9 @@ const SHADOW_Z=-1.65
 const POOL_Z=-160.0
 # Screen offset of a shadow per unit of caster height, and per unit of depth.
 const SHADOW_FALL=.20
+# The furthest a full screen shake knocks the camera, in world units, with the
+# Screen shake slider at its 50% default. 100% doubles it and Off stills it.
+const SHAKE_REACH=.5
 const SHADOW_DEPTH=.22
 # This stage's sun and painted ground need brighter blades to match the map.
 const BLADE_ROOT=Color(.50,.71,.27)
@@ -45,6 +48,9 @@ var pools=[]
 var pools_used=0
 # Horizontal part of a cast shadow. Each game points it away from its sun.
 var shadow_lean=-.50
+# Shown only to warm up, not for a round.
+var warming=false
+const WARM_FRAMES=4
 
 func _ready():
 	white_flash.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -73,8 +79,40 @@ func _ready():
 		scenes.append(game_scene)
 	hide()
 
+# Plants every game's land and draws each scene once, out of sight, so the shaders
+# are compiled before the first round instead of stalling it. `view` is the
+# SubViewport the stage renders in. A round that starts meanwhile takes over.
+func warm_up(view,arcade):
+	var update=view.render_target_update_mode
+	view.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+	warming=true
+	show()
+	light_source.shadow_enabled=Settings.values.shadows
+	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov=80
+	camera.near=.05
+	camera.far=2400
+	camera.transform=Transform3D(Basis.IDENTITY,Vector3(0,3,6))
+	camera.make_current()
+	for each in scenes:
+		if arcade.visible or not warming: return
+		each.warm()
+		for other_scene in scenes: other_scene.visible=other_scene==each
+		# A few frames, so particles have spawned and every effect has drawn.
+		for i in WARM_FRAMES:
+			await RenderingServer.frame_post_draw
+			if arcade.visible or not warming: break
+		each.cool()
+	if arcade.visible or not warming: return
+	warming=false
+	for each in scenes: each.hide()
+	hide()
+	view.render_target_update_mode=update
+
 func enter(arcade):
-	if not visible:
+	if not visible or warming:
+		warming=false
+		for each in scenes: each.cool()
 		previous=arcade.get_viewport().get_camera_3d()
 		if not arcade.entering: suspend_world()
 	clear_cast()
@@ -87,6 +125,8 @@ func enter(arcade):
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.rotation=Vector3.ZERO
 	camera.position=camera.basis.z*16
+	camera.h_offset=0
+	camera.v_offset=0
 	trails.basis=Basis.IDENTITY
 	trails.visible=false
 	shadow_lean=-.50
@@ -165,13 +205,17 @@ func pool_slot(id):
 		entry[3]=bounds.size
 	obj.visible=true
 	obj.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	obj.material_overlay=null
 	return entry
 
 # A prop at a real position in the stage's world, sized in world units.
-func place(id,at,basis,size,color=null):
+func place(id,at,basis,size,color=null,road_materials=null):
 	var entry=pool_slot(id)
 	var obj=entry[0]
-	obj.material_override=kit.finish(color) if color!=null else null
+	var material=kit.finish(color) if color!=null else null
+	if road_materials!=null:
+		material=road_materials[material if material else obj.mesh.surface_get_material(0)]
+	obj.material_override=material
 	var fitted=basis.scaled_local(size/entry[3])
 	obj.transform=Transform3D(fitted,at-fitted*entry[2])
 	return obj
@@ -259,6 +303,10 @@ func render_game(arcade):
 	silhouette_cursor=0
 	pools_used=0
 	scene.render()
+	# Shaking moves the picture, never the rules' marks drawn over it.
+	var jolt=arcade.fx.shake_offset()*SHAKE_REACH*Settings.shake_gain()
+	camera.h_offset=jolt.x
+	camera.v_offset=jolt.y
 	for i in range(cursor,pool.size()):
 		pool[i][0].visible=false
 	for i in range(silhouette_cursor,silhouettes.size()):

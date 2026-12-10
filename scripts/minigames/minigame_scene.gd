@@ -19,6 +19,36 @@ func build():
 	pass
 
 # Set up the sky, the ground and the camera, before the actors are cast.
+# Gets the scene ready to draw before any round, planting whatever it plants
+# lazily, so its first round doesn't stall. See ArcadeStage.warm_up().
+func warm():
+	pass
+
+# Props drawn only while the scene warms up, each an effect its rounds play, so
+# its shaders and particles compile before the first round. The warm-up camera
+# stands at (0,3,6) looking down -z.
+var warm_props=[]
+
+func warm_prop(node,at,size=1.0):
+	add_child(node)
+	node.position=at
+	node.scale=Vector3.ONE*size
+	warm_props.append(node)
+	return node
+
+# A box in a material, for warming that material's shader.
+func warm_material(material,at):
+	var box=MeshInstance3D.new()
+	box.mesh=BoxMesh.new()
+	box.mesh.size=Vector3.ONE*.3
+	box.material_override=material
+	return warm_prop(box,at)
+
+# Clears the warm-up's props once they've been drawn.
+func cool():
+	for node in warm_props: node.queue_free()
+	warm_props.clear()
+
 func enter():
 	pass
 

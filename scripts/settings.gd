@@ -2,8 +2,12 @@ extends RefCounted
 
 # The player's choices, kept between launches. The graphics all start on, so only
 # a phone that needs the help looks any different.
-const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"tap_to_start":true,"fps":false,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true}
-const SLIDERS=["music","effects","grass"]
+const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"gyro":.5,"tap_to_start":true,"fps":false,"frame_rate":1,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true,"shake":.5}
+# Low, Medium and High run at half, all and one and a half of the screen's own rate.
+const FRAME_RATES=["Low","Med","High"]
+const FRAME_SHARES=[.5,1.0,1.5]
+const FALLBACK_HZ=60.0
+const SLIDERS=["music","effects","grass","gyro","shake"]
 const SLIDER_STEP=.05
 const SILENCE=-60.0
 const SUN_BOOST=3.0
@@ -16,10 +20,25 @@ static func load_saved():
 	if file.load(path)!=OK: return
 	for key in DEFAULTS:
 		var saved=file.get_value("settings",key,DEFAULTS[key])
-		# Music and sound were on/off switches in earlier builds. Stay muted if so.
+		# Music, sound and screen shake were on/off switches in earlier builds. Stay
+		# off if so.
 		if saved is bool and DEFAULTS[key] is float: saved=DEFAULTS[key] if saved else 0.0
 		if typeof(saved)==typeof(DEFAULTS[key]): values[key]=saved
 	for key in SLIDERS: values[key]=clampf(values[key],0.0,1.0)
+	values.frame_rate=clampi(values.frame_rate,0,FRAME_RATES.size()-1)
+
+static func screen_hz():
+	var hz=DisplayServer.screen_get_refresh_rate()
+	return hz if hz>1.0 else FALLBACK_HZ
+
+static func target_fps():
+	return roundi(screen_hz()*FRAME_SHARES[values.frame_rate])
+
+# V-sync holds a game to the screen's rate, so High has to let it go to run faster.
+static func apply_frame_rate():
+	Engine.max_fps=target_fps()
+	var high=FRAME_SHARES[values.frame_rate]>1.0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED if high else DisplayServer.VSYNC_ENABLED)
 
 static func save():
 	var file=ConfigFile.new()
@@ -33,6 +52,15 @@ static func set_slider(key,share):
 # The default of 50% is the mix the game was balanced at, and 100% doubles it.
 static func loudness(base_db,share):
 	return base_db+linear_to_db(share*2.0) if share>0 else SILENCE
+
+# How strongly tilting the phone steers. 50% is the feel the game was tuned at,
+# 100% steers as far with half the tilt, and Off leaves only the touch stick.
+static func tilt_gain():
+	return values.gyro*2.0
+
+# How hard the camera shakes. 50% is the feel the game was tuned at.
+static func shake_gain():
+	return values.shake*2.0
 
 static func blades(count):
 	return roundi(count*values.grass)

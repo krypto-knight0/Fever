@@ -1,16 +1,19 @@
-extends "res://scripts/minigames/meadow_scene.gd"
+extends "res://scripts/minigames/archery_scene.gd"
 
-# Over the archer's shoulder. The camera follows the arrow into the clearing.
+# Over the archer's shoulder, down a long range. Raising the bow closes in to the
+# archer's own sight, with the bow and a nocked arrow in front of the camera.
 const IDLE_LIFT=.1
+const HERO_AT=Vector3(-.74,0,-2.3)
+const HERO_YAW=2.39
+# How tall the screen shows the bow in the sight, as in the trick shot.
+const BOW_HEIGHT=520.0
 var lift=IDLE_LIFT
-func _init():
-	sky_color=Color("a8e1f0")
-	sun_x=-2.24
+# Which way the nocked arrow points, kept as it was when the shot leaves.
+var heading=Vector3.FORWARD
 
-func enter():
-	super()
-	set_clearing(game.target_ground())
-	stage.shadow_lean=.50
+func _init():
+	far_target=62.0
+	grass_reach=24.0
 
 func actors_ready():
 	stage.hero.play("Ranged_Bow_Idle")
@@ -32,27 +35,39 @@ func reward():
 	stage.other.process_mode=Node.PROCESS_MODE_INHERIT
 	stage.other.play("Hit_B",.42)
 
-func render():
-	super()
-	var camera=stage.camera
-	camera.size=14.0/game.follow_zoom
-	camera.position=Vector3((game.follow_center.x-360)*.01,(700-game.follow_center.y)*.01,16)
-	if game.arrow_visible():
-		var direction=game.LAUNCH.direction_to(game.aim)
-		var length=lerpf(146.0,42.0,game.flight_progress)
-		var p=game.ball-direction*length*.48
-		var dart=stage.prop("arrow_bow",p.x,p.y,1030,21,21,length,Vector3(0,PI/2,0))
-		dart.rotate_z(-direction.angle())
-	var size_ratio=game.target_scale
-	var base=game.goal+Vector2(0,111*size_ratio)
+func place_scene():
+	var view=game.view
+	var raised=smoothstep(0.0,1.0,game.scope)
+	var sighting=raised>.45 or game.flight_progress>0
+	var hero=stage.hero
+	hero.visible=not sighting
 	var turn=(game.aim.x-360)*.00086
-	var other=stage.other
-	var raised=arcade.down or game.shot or game.flight_progress>0
-	var wanted=clampf(.2+(game.LAUNCH.y-game.aim.y)*.00105,.1,.95) if raised else IDLE_LIFT
+	var wanted=clampf(.24+(700-game.aim.y)*.0011,.1,.6) if raised>0 or game.shot else IDLE_LIFT
 	lift=lerpf(lift,wanted,.18)
-	stage.pose_aiming(stage.hero,101,1655,740,3.65,2.39-turn,lift)
-	stage.pose_at(other,base.x,base.y,166,size_ratio*(.98 if other.k!=1 else .81),.49*cos(game.goal_phase)-.13)
-	var ground=game.target_ground()
-	stage.prop("shape-cylinder",base.x,ground,45,184*size_ratio,7*size_ratio,48*size_ratio,Vector3(1.52,0,0),Color("a77550"))
-	stage.shade_figure(base.x,ground,60,168*size_ratio,1.0-(ground-base.y)/(420.0*size_ratio))
-	meadow_edges()
+	pose_archer(hero,HERO_AT,HERO_YAW-turn,lift)
+	contact_shadow(HERO_AT+Vector3(.1,0,-.05),1.0,.8)
+	var other=stage.other
+	pose_figure(other,game.enemy,game.enemy_yaw(),game.model_scale)
+	var height=clampf(1.0-game.enemy.y/2.5,.4,1.0)
+	contact_shadow(Vector3(game.enemy.x,0,game.enemy.z),1.1*height,.8*height)
+	if sighting: place_sight_bow(view,maxf(raised,1.0 if game.flight_progress>0 else 0.0))
+	if game.arrow_visible():
+		# Thin near the eye, where the sight's zoom would swell it, then true size behind the chase.
+		var thick=ARROW_SIZE.x*lerpf(1.0/game.release_zoom,1.0,smoothstep(0.0,game.CHASE_EASE,game.flight_progress))
+		place_arrow(game.tip,game.arrow_direction(),game.ARROW_LENGTH,thick)
+
+# The bow rises into the lower left of the view with its arrow nocked, as in the
+# trick shot, both pointing along the line of sight to the crosshair: up or down
+# and side to side with the aim, and clear of the crosshair. Once the arrow is
+# loosed, the bow stays where it was as the camera chases away.
+func place_sight_bow(view,raised):
+	var loosed=game.shot or game.flight_progress>0
+	var zoom=game.release_zoom if loosed else game.follow_zoom
+	var center=game.release_center if loosed else game.follow_center
+	var drop=(1.0-raised)*600.0
+	var grip=game.bow_grip(zoom,center,drop)
+	if not loosed: heading=game.aim_direction()
+	place_bow(grip,heading,view.span(BOW_HEIGHT,game.BOW_DEPTH,zoom))
+	if loosed: return
+	var length=game.ARROW_LENGTH*game.NOCKED_LENGTH
+	place_arrow(grip+heading*length*game.NOCKED_REST,heading,length,ARROW_SIZE.x/zoom)

@@ -8,7 +8,6 @@ const REWARD="score"
 const FINISH_CUE="wing"
 const GOAL="Fly through the gaps"
 const CUE="Tap to flap your wings"
-const PC_CUE="W or Space to flap"
 const SCENE=preload("res://scripts/minigames/flier_scene.gd")
 const FLIGHT_SPEED=346.0
 const GRAVITY=2200.0
@@ -136,12 +135,6 @@ func flap():
 	arcade.cue.emit("wing",.98+.009*arcade.score)
 
 func press_at(_p):
-	flap()
-
-func accepts_key(key):
-	return key in [KEY_SPACE,KEY_W]
-
-func key_pressed(_key,_dir):
 	flap()
 
 func course_depth(x):

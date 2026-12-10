@@ -8,7 +8,6 @@ const REWARD="heartbeat"
 const FINISH_CUE="heartbeat"
 const GOAL="Follow the gold hearts on the beat"
 const CUE="Tap the top or bottom half"
-const PC_CUE="Space to start  ·  W top  ·  S bottom"
 const SCENE=preload("res://scripts/minigames/healer_scene.gd")
 const PAD_Y=[391.0,1033.0]
 const HEART_SPEED=306.0
@@ -117,12 +116,6 @@ func update(_dt,_step):
 func press_at(p):
 	pulse(0 if p.y<700 else 1)
 
-func accepts_key(key):
-	return key in [KEY_W,KEY_S,KEY_SPACE]
-
-func key_pressed(key,_dir):
-	if key!=KEY_SPACE: pulse(0 if key==KEY_W else 1)
-
 func result_icon(tier):
 	return "heal" if tier==2 else super(tier)
 
@@ -158,8 +151,6 @@ func draw():
 		var tip=Vector2(360,y_pad+d*(99+power*11))
 		arcade.stroke([tip+Vector2(-23,0),tip+Vector2(0,15*d),tip+Vector2(23,0)],accent,10)
 		arcade.stroke([Vector2(360,y_pad-54),Vector2(360,y_pad+54)],arcade.MILK,5)
-		if arcade.keyboard or (not arcade.started and OS.has_feature("pc")):
-			arcade.text_at("W" if not pad else "S",110,y_pad,36,accent)
 		for i in range(next_beat,GOALS.back()):
 			if rhythm[i]!=pad: continue
 			var offset=heart_offset(i)

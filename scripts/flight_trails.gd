@@ -75,45 +75,11 @@ func draw_hooves(g,feet):
 				color=ink
 	finish_frame()
 
-func begin_frame(g):
+# Clears last frame's ribbons. The flier's own wake is now its element's trail
+# (element_trail.gd), so only the enemy volley draws here.
+func begin_frame(_g):
 	ribbon.clear_surfaces()
 	active=false
-	var history=g.fx.history
-	if history.size()<2: return
-	var tier=g.current_grade()
-	var tint=g.RESULT_COLORS[tier]
-	var centers=PackedVector2Array()
-	for i in history.size():
-		var p=history[i][0]
-		if i>0 and i+1<history.size():
-			p=p*.5+(history[i-1][0]+history[i+1][0])*.25
-		centers.append(p)
-	for layer in 3:
-		var previous=Vector2.ZERO
-		var radius=Vector2.ZERO
-		var color=Color.TRANSPARENT
-		var base=[tint,tint.lightened(.12),WHITE][layer]
-		var width=[23,14,5][layer]*(1.0+.32*tier)*(1+.21*g.fx.action/.18)
-		for i in centers.size():
-			var u=1.0-history[i][1]/.34
-			var r=Vector2(0,width*sqrt(u))
-			var p=centers[i]
-			if layer==2: p.y+=sin(g.fx.clock*13-u*6)*4*(1-u)
-			var c=Color(base,[.29,.91,1.0][layer]*sqrt(u))
-			if i>0: strip(previous,p,radius,r,color,c)
-			previous=p
-			radius=r
-			color=c
-	for i in 7:
-		var u=fposmod(i*.43-g.fx.clock*2.6,1)
-		var p=centers[roundi(u*(centers.size()-1))]
-		p.y+=(1 if i%2 else -1)*(11+18*(1-u)+4*sin(i+g.fx.clock*12))
-		var r=sin(PI*u)*(5 if i%3 else 8)
-		if r<.8: continue
-		var c=Color(WHITE,.87)
-		var a=Vector2(r,0)
-		var b=Vector2(0,r*.65)
-		strip(p-(a+b)*.5,p+(a+b)*.5,(a-b)*.5,(a-b)*.5,c,c)
 
 func volley(g,x,goal_y,spread,p,tangent):
 	# Sample the same arc as the moving model. Limit length in screen space

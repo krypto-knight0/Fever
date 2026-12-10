@@ -18,6 +18,9 @@ var action=0.0
 var hit_flash=0.0
 var impact=0.0
 var clock=0.0
+# Screen shake, from 0 to 1. It eases off on its own, and the camera follows its
+# square, so a small knock stays gentle and a big one jolts.
+var shake=0.0
 var beats=[]
 var ripples=[]
 
@@ -35,6 +38,7 @@ func reset():
 	impact=0
 	hit_flash=0
 	clock=0
+	shake=0
 
 func wave(p,c,radius=102.0,time=.32,width=8.0,initial=5.0):
 	waves.append([p,c,radius,time,width,initial,0.0])
@@ -58,10 +62,11 @@ func burst(p,c,count=12,energy=1.0,kind="shard",drift=Vector2.ZERO):
 			size*=1.23
 		particles.append([p+dir*9,dir*speed+drift,color,life,size,kind,gravity,0.0])
 
+# A shield cut: shards and a ring, timed by cuts.
 func slash(p,dir,c):
 	cuts.append([p,dir.normalized(),c,0.0])
-	burst(p,c,13,1.12)
-	wave(p,WHITE,83,.21,6)
+	burst(p,c,14,1.15)
+	wave(p,WHITE,90,.22,7)
 
 func obstacle_hit(p):
 	hit_flash=.15
@@ -70,6 +75,17 @@ func obstacle_hit(p):
 func fail(p):
 	burst(p,RED,12,.84)
 	wave(p,RED,113,.25,10)
+
+func quake(amount):
+	shake=minf(1.0,shake+amount)
+
+# How far the camera is knocked off true, in shares of its full reach, from a few
+# sine waves out of step with each other.
+func shake_offset():
+	if shake<=0: return Vector2.ZERO
+	var c=clock
+	var jolt=Vector2(sin(c*71.0)+.5*sin(c*43.0+1.3),sin(c*59.0+.7)+.5*sin(c*37.0+2.1))/1.5
+	return jolt*shake*shake
 
 # A pulse through the indoor games' tile backdrop.
 func ripple(p):
@@ -82,6 +98,7 @@ func ding():
 func tick(dt):
 	clock+=dt
 	hit_flash=maxf(0.0,hit_flash-dt)
+	shake=maxf(0.0,shake-dt*1.9)
 	for a in particles:
 		a[7]+=dt
 		a[0]+=dt*a[1]
@@ -113,19 +130,7 @@ func draw(g):
 		var u=w[6]/w[3]
 		var r=lerpf(w[5],w[2],1.0-pow(1.0-u,2))
 		g.draw_arc(w[0],r,0,TAU,52,Color(w[1],(1.0-u)*.95),1+w[4]*(1-u),true)
-	for cut in cuts:
-		var u=cut[3]/.22
-		var p=cut[0]
-		var dir=cut[1]
-		var side=dir.orthogonal()
-		for d in [-1,1]:
-			var base=p+side*d*(10+u*53)+Vector2(0,16*u*u)
-			var rad=(1-u)*44
-			g.shape([base-dir*rad,base+dir*rad,base+side*d*rad],Color(cut[2],1-u))
-			g.shape([base-dir*rad,base,base+side*d*rad],Color(WHITE,.52*(1-u)))
-		var h=side*(1-u)*11
-		var length=dir*(100+u*61)
-		g.shape([p-length,p+h,p+length,p-h],Color(WHITE,1-u*u))
+	# A cut leaves no stroke of its own: the swipe's own trail is the slash.
 	for a in particles:
 		var p=a[0]
 		var u=a[7]/a[3]

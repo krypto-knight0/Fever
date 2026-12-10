@@ -83,6 +83,7 @@ var drag_unit=null
 
 func _ready():
 	Settings.load_saved()
+	Settings.apply_frame_rate()
 	get_viewport().msaa_3d=Settings.msaa()
 	banner_font.base_font=font
 	banner_font.variation_embolden=.85
@@ -108,6 +109,8 @@ func _ready():
 	add_child(fps_label)
 	get_window().size_changed.connect(fit_layout,CONNECT_DEFERRED)
 	new_game()
+	# Compile the minigames' shaders now, while the map is up, not mid-round.
+	arcade.warm_up.call_deferred()
 	if OS.has_feature("editor") and "--gallery" in OS.get_cmdline_user_args():
 		gallery()
 
@@ -737,31 +740,86 @@ func open_menu():
 const PRACTICE_BUTTON=Rect2(330,349,204,74)
 const GAME_MODE_BUTTON=Rect2(246,349,74,74)
 const SETTINGS_BUTTON=Rect2(107,858,506,79)
-const SETTINGS_PANEL=Rect2(55,220,610,948)
+const SETTINGS_PANEL=Rect2(55,220,610,998)
 const SETTINGS_TOP=330
-const SLIDER_ROWS={"music":["Music",Rect2(107,340,242,100)],"effects":["Sound",Rect2(371,340,242,100)],"grass":["Grass density",Rect2(107,596,506,100)]}
-const PLAY_ROWS=[["Tap to start minigames","tap_to_start"],["Show frame rate","fps"]]
-const EFFECT_ROWS=[["Blur effects","blur"],["Real-time shadows","shadows"],["Smooth edges","smooth"],["Cloud shade","clouds"],["Particles and trails","particles"],["Battle map effects","map_fx"]]
+# The panel's choices, in sections that open one at a time. Each item is a slider,
+# a switch, or the row of frame rates, with its label and, for a long one, the
+# short name its closed section shows.
+const SETTINGS_SECTIONS=[
+	["Audio",[["slider","music","Music"],["slider","effects","Sound"]]],
+	["Controls",[["switch","tap_to_start","Tap to start minigames"],["slider","gyro","Gyro steering","Gyro"]]],
+	["Graphics",[["slider","grass","Grass"],["frames","frame_rate","Frame rate"],["switch","shadows","Real-time shadows"],["switch","smooth","Smooth edges"],["switch","clouds","Cloud shade"],["switch","fps","Show frame rate"]]],
+	["Effects",[["slider","shake","Screen shake","Shake"],["switch","particles","Particles and trails"],["switch","blur","Blur effects"],["switch","map_fx","Battle map effects"]]]]
+const SECTION_HEIGHT=72
+const SECTION_GAP=12
+const ITEM_GAP=8
+const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66}
+var settings_open=0
+
+# Where each section's bar sits, with the open one's items laid out beneath it.
+func settings_layout():
+	var bars=[]
+	var items=[]
+	var y=SETTINGS_TOP
+	for i in SETTINGS_SECTIONS.size():
+		bars.append(Rect2(107,y,506,SECTION_HEIGHT))
+		y+=SECTION_HEIGHT+SECTION_GAP
+		if i!=settings_open: continue
+		for item in SETTINGS_SECTIONS[i][1]:
+			var tall=ITEM_HEIGHTS[item[0]]
+			items.append([item,Rect2(121,y,478,tall)])
+			y+=tall+ITEM_GAP
+		y+=SECTION_GAP
+	return [bars,items]
+
+func section_bar(i):
+	return settings_layout()[0][i]
+
+func section_of(key):
+	for i in SETTINGS_SECTIONS.size():
+		for item in SETTINGS_SECTIONS[i][1]:
+			if item[1]==key: return i
+	return -1
+
+# A choice's row, while its section is open. A closed one has no room on screen.
+func setting_row(key):
+	for entry in settings_layout()[1]:
+		if entry[0][1]==key: return entry[1]
+	return Rect2()
+
+# The lowest point the panel's contents reach, with any one section open.
+func settings_bottom(open):
+	var keep=settings_open
+	settings_open=open
+	var layout=settings_layout()
+	settings_open=keep
+	var last=layout[1][-1][1] if not layout[1].is_empty() else layout[0][-1]
+	return maxf(last.end.y,layout[0][-1].end.y)
 
 func slider_track(key):
-	var row=SLIDER_ROWS[key][1]
-	return Rect2(row.position.x+30,row.position.y+70,row.size.x-60,10)
+	var row=setting_row(key)
+	return Rect2(row.position.x+30,row.end.y-32,row.size.x-60,10)
 
 # The upper part of a slider's row is its label, so a stray tap there changes nothing.
 func slider_at(pos):
-	for key in SLIDER_ROWS:
-		var row=SLIDER_ROWS[key][1]
-		if row.has_point(pos) and pos.y>=row.position.y+36: return key
+	for entry in settings_layout()[1]:
+		var row=entry[1]
+		if entry[0][0]=="slider" and row.has_point(pos) and pos.y>=row.position.y+40: return entry[0][1]
 	return ""
 
-func play_row(i):
-	return Rect2(107,448+74*i,506,66)
-
-func effect_row(i):
-	return Rect2(107,704+74*i,506,66)
+func frame_row():
+	return setting_row("frame_rate")
+func frame_choice(i):
+	var row=frame_row()
+	var width=92
+	var gap=6
+	var count=Settings.FRAME_RATES.size()
+	var x=row.end.x-17-count*width-(count-1)*gap
+	return Rect2(x+i*(width+gap),row.get_center().y-22,width,44)
 
 func apply_settings():
 	Settings.save()
+	Settings.apply_frame_rate()
 	get_viewport().msaa_3d=Settings.msaa()
 	world.apply_settings()
 
@@ -771,16 +829,29 @@ func flip_setting(key):
 	audio.fx("select")
 
 func settings_input(pos):
-	for i in PLAY_ROWS.size():
-		if play_row(i).has_point(pos):
-			flip_setting(PLAY_ROWS[i][1])
+	var layout=settings_layout()
+	for i in layout[0].size():
+		if layout[0][i].has_point(pos):
+			# A tap on the open section's bar folds it away.
+			settings_open=-1 if settings_open==i else i
+			audio.fx("select")
 			return
-	for i in EFFECT_ROWS.size():
-		if effect_row(i).has_point(pos):
-			flip_setting(EFFECT_ROWS[i][1])
+	for entry in layout[1]:
+		if entry[0][0]=="switch" and entry[1].has_point(pos):
+			flip_setting(entry[0][1])
 			return
-	for key in SLIDER_ROWS:
-		if SLIDER_ROWS[key][1].has_point(pos): return
+	if frame_row().has_point(pos):
+		# A tap between choices, or on the label, takes the nearest one.
+		var nearest=0
+		for i in Settings.FRAME_RATES.size():
+			if absf(pos.x-frame_choice(i).get_center().x)<absf(pos.x-frame_choice(nearest).get_center().x): nearest=i
+		if nearest!=Settings.values.frame_rate:
+			Settings.values.frame_rate=nearest
+			apply_settings()
+			audio.fx("select")
+		return
+	for entry in layout[1]:
+		if entry[1].has_point(pos): return
 	if pos.y<SETTINGS_TOP or not SETTINGS_PANEL.has_point(pos):
 		state="menu"
 		audio.fx("select")
@@ -1249,11 +1320,21 @@ func draw_switch(row,label,enabled):
 	box(x,middle-21,77,42,MINT if enabled else DIM,23)
 	disk(x+(56 if enabled else 21),middle,16,MILK)
 
-func draw_slider(key):
-	var row=SLIDER_ROWS[key][1]
+func draw_frame_rate(row):
+	var middle=row.get_center().y
+	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
+	text_at("Frame rate",row.position.x+23,middle-12,25,INK,1)
+	text_at(str(Settings.target_fps())+" FPS",row.position.x+23,middle+14,19,Color("6f8487"),1)
+	for i in Settings.FRAME_RATES.size():
+		var choice=frame_choice(i)
+		var picked=i==Settings.values.frame_rate
+		box(choice.position.x,choice.position.y,choice.size.x,choice.size.y,MINT if picked else DIM,22)
+		text_at(Settings.FRAME_RATES[i],choice.get_center().x,choice.get_center().y-1,23,MILK if picked else INK)
+
+func draw_slider(row,key,label):
 	var share=Settings.values[key]
 	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
-	text_at(SLIDER_ROWS[key][0],row.position.x+23,row.position.y+32,25,INK,1)
+	text_at(label,row.position.x+23,row.position.y+32,25,INK,1)
 	text_at("Off" if share==0 else str(roundi(share*100))+"%",row.end.x-23,row.position.y+32,25,INK,-1)
 	var track=slider_track(key)
 	box(track.position.x,track.position.y,track.size.x,track.size.y,DIM,5)
@@ -1262,15 +1343,38 @@ func draw_slider(key):
 	disk(knob,track.get_center().y,20,INK)
 	disk(knob,track.get_center().y,15,MILK)
 
+# A section's bar: its name, a short reading of what's inside, and a chevron that
+# points down while it's open.
+func draw_section_bar(i,bar):
+	var open=i==settings_open
+	box(bar.position.x,bar.position.y,bar.size.x,bar.size.y,INK if open else Color("d2f1e3"),22)
+	var middle=bar.get_center().y
+	var ink=MILK if open else INK
+	text_at(SETTINGS_SECTIONS[i][0],bar.position.x+26,middle-1,29,ink,1)
+	if not open: text_at(section_summary(i),bar.end.x-62,middle,19,Color("587073"),-1)
+	var c=Vector2(bar.end.x-34,middle)
+	var points=[Vector2(-9,-5),Vector2(9,-5),Vector2(0,6)] if open else [Vector2(-5,-9),Vector2(-5,9),Vector2(6,0)]
+	shape(points.map(func(p):return c+p),ink)
+
+func section_summary(i):
+	var parts=[]
+	for item in SETTINGS_SECTIONS[i][1]:
+		if item[0]=="slider":
+			var share=Settings.values[item[1]]
+			parts.append(item[3 if item.size()>3 else 2]+" "+("Off" if share==0 else str(roundi(share*100))+"%"))
+	return "  ".join(parts.slice(0,2))
+
 func draw_settings():
 	icon("back",126,275,1.14,INK)
 	text_at("Settings",192,275,40,INK,1)
-	for key in SLIDER_ROWS: draw_slider(key)
-	for i in PLAY_ROWS.size():
-		draw_switch(play_row(i),PLAY_ROWS[i][0],Settings.values[PLAY_ROWS[i][1]])
-	for i in EFFECT_ROWS.size():
-		draw_switch(effect_row(i),EFFECT_ROWS[i][0],Settings.values[EFFECT_ROWS[i][1]])
-
+	var layout=settings_layout()
+	for i in layout[0].size(): draw_section_bar(i,layout[0][i])
+	for entry in layout[1]:
+		var item=entry[0]
+		match item[0]:
+			"slider": draw_slider(entry[1],item[1],item[2])
+			"switch": draw_switch(entry[1],item[2],Settings.values[item[1]])
+			"frames": draw_frame_rate(entry[1])
 func route_arrow(cells,color,offset=0.0):
 	if cells.size()<2: return
 	var points=PackedVector2Array()

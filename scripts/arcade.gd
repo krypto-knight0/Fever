@@ -22,7 +22,6 @@ static func cycle_game_mode():
 	Registry.cycle_mode()
 
 const Stage=preload("res://scripts/arcade_stage.gd")
-const DIRECTIONS={KEY_W:Vector2.UP,KEY_A:Vector2.LEFT,KEY_S:Vector2.DOWN,KEY_D:Vector2.RIGHT}
 const HUD_BOTTOM=148.0
 const BLEND_TIME=.24
 const ENTRY_TIME=.40
@@ -62,10 +61,6 @@ var down=false
 var pointer=Vector2.ZERO
 var press=Vector2.ZERO
 var swiped=false
-var keyboard=false
-var keys={}
-var repeat_key=0
-var repeat_delay=0.0
 
 func _ready():
 	Registry.load_mode()
@@ -97,6 +92,10 @@ func _ready():
 				scene_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
 				stage.leave())
 
+# Readies every minigame's scene ahead of time. See ArcadeStage.warm_up().
+func warm_up():
+	if stage and not visible: stage.warm_up(scene_view,self)
+
 func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	if return_tween and return_tween.is_valid(): return_tween.kill()
 	returning=false
@@ -115,9 +114,6 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	started=false
 	result=-1
 	down=false
-	keyboard=false
-	keys.clear()
-	repeat_key=0
 	flash=0
 	pause_time=0
 	fx.reset()
@@ -274,8 +270,7 @@ func end_briefing():
 # The tap that ends a briefing only starts the round. It isn't a move in the game.
 func brief_input(event):
 	if entering: return
-	var key=event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode==KEY_SPACE or DIRECTIONS.has(event.physical_keycode))
-	if key or (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT):
+	if (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT):
 		end_briefing()
 
 func begin_round():
@@ -284,44 +279,13 @@ func begin_round():
 		active.on_round_begin()
 	started=true
 
-func use_key(event):
-	var key=event.physical_keycode if event.physical_keycode!=0 else event.keycode
-	if not event.pressed:
-		active.key_released(key)
-		keys.erase(key)
-		if repeat_key==key:
-			repeat_key=0
-		return
-	if event.echo or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
-		return
-	if key!=KEY_SPACE and not DIRECTIONS.has(key):
-		return
-	if not active.accepts_key(key):
-		return
-	if down and not active.takes_keys_while_down():
-		return
-	keys[key]=true
-	keyboard=true
-	begin_round()
-	active.key_pressed(key,DIRECTIONS.get(key,Vector2.ZERO))
-	queue_redraw()
-
-func keyboard_tick(dt):
-	var axis=Vector2.ZERO
-	for key in keys:
-		axis+=DIRECTIONS.get(key,Vector2.ZERO)
-	repeat_delay-=dt
-	active.keyboard_tick(axis.normalized(),dt)
-
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and active:
 		active.focus_lost()
-		keys.clear()
-		repeat_key=0
 
 func practice_controls(event):
 	var leave=event.is_action_pressed("ui_cancel")
-	var again=event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_R
+	var again=false
 	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
 		var p=event.position
 		if active.practice_tap(p):
@@ -352,28 +316,19 @@ func _input(event):
 	if briefing:
 		brief_input(event)
 		return
-	if event is InputEventKey:
-		use_key(event)
-		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if active.ignores_press(): return
-			active.before_press()
-			if result>=0:
-				return
-			keyboard=false
-			keys.clear()
-			repeat_key=0
 			begin_round()
 			swiped=false
 			down=true
 			pointer=event.position
 			press=pointer
 			active.press_at(pointer)
-		elif down and not keyboard:
+		elif down:
 			active.release_at(event.position)
 			down=false
-	elif event is InputEventMouseMotion and down and not keyboard:
+	elif event is InputEventMouseMotion and down:
 		active.drag_to(event.position)
 		pointer=event.position
 
@@ -388,6 +343,10 @@ func _process(dt):
 	update_gauge()
 	if stage and visible and (started or result>=0 or active.renders_before_start()) and not returning:
 		stage.render_game(self)
+
+# The hint under a game's goal. A game can change it to match the settings.
+func cue_text():
+	return active.cue_text() if active.has_method("cue_text") else active.CUE
 
 func update_round(dt):
 	if not visible:
@@ -410,29 +369,24 @@ func update_round(dt):
 		return
 	if not started:
 		return
-	if keyboard:
-		keyboard_tick(dt)
-		if result>=0:
-			return
 	var step=dt*pace_multiplier()
-	t+=step
+	# Some games keep the clock waiting for the player's first move.
+	if active.clock_running(): t+=step
 	active.update(dt,step)
 	if t>=active.time_limit():
 		active.on_timeout()
 
 func draw_briefing():
-	var pc=OS.has_feature("pc")
 	var u=minf(1.0,brief_time/BRIEF_FADE)
 	var fade=func(c): return Color(c,c.a*u)
 	box(0,HUD_BOTTOM,720,1400+bleed.y-HUD_BOTTOM,Color(NAVY,.32*u))
 	var top=540+(1-u)*24
-	box(40,top,640,310 if pc else 270,fade.call(NAVY),36)
+	box(40,top,640,270,fade.call(NAVY),36)
 	text_at(active.GOAL,360,top+56,33,fade.call(MILK))
-	text_at(active.CUE,360,top+112,27,fade.call(ICE))
-	if pc: text_at(active.PC_CUE,360,top+154,25,fade.call(ICE))
-	var pill=top+(198 if pc else 158)
+	text_at(cue_text(),360,top+112,27,fade.call(ICE))
+	var pill=top+158
 	box(190,pill,340,80,fade.call(MINT.lerp(MILK,.14+.14*sin(brief_time*4))),26)
-	text_at("Click or press Space" if pc else "Tap to start",360,pill+40,28,fade.call(INK))
+	text_at("Tap to start",360,pill+40,28,fade.call(INK))
 
 func _draw():
 	if not visible or not player or not active:
@@ -462,13 +416,8 @@ func _draw():
 	icon(active.result_icon(tier),605,93,.92,RESULT_COLORS[tier])
 	if briefing and not entering: draw_briefing()
 	if practice and not started and not briefing:
-		if OS.has_feature("pc"):
-			box(40,1227,640,132,NAVY,33)
-			text_at(active.CUE,360,1269,28,MILK)
-			text_at(active.PC_CUE,360,1318,24,ICE)
-		else:
-			box(53,1244,614,98,NAVY,33)
-			text_at(active.CUE,360,1291,29,MILK)
+		box(53,1244,614,98,NAVY,33)
+		text_at(cue_text(),360,1291,29,MILK)
 	if practice and result>=0:
 		var age=.17-pause_time
 		if age<=0: return

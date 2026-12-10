@@ -13,5 +13,5 @@ void fragment() {
 	float core = 1.0 - smoothstep(.008, .035, distance_to_wisp);
 	float glow = 1.0 - smoothstep(.035, .115, distance_to_wisp);
 	ALBEDO = mix(tint.rgb, vec3(1.0), core * .60 + flare * .24);
-	ALPHA = end_fade * (core * .72 + glow * (.28 + flare * .32));
+	ALPHA = end_fade * (core * .5 + glow * (.18 + flare * .34));
 }

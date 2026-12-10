@@ -1,85 +1,157 @@
 extends "res://scripts/minigames/ranged_game.gd"
 
-# Hold to charge, then release with the aim on a moving target.
+# Hold the target button to raise the bow. The view closes in to a first-person
+# sight on a distant enemy, the bow sways, and a drag steers the crosshair. Release
+# with the crosshair on the enemy: the head is a Crit, the body a Hit, and a limb
+# or a near miss a Glance. The camera then chases the arrow down the range.
+#
+# Rules use canvas pixels as the range's lens shows them, before any zoom. The
+# sight zooms the canvas, so a drag moves the crosshair in finer steps.
 const GOALS=[1,2,3]
 const LIMIT=12.0
 const FINISH_LENGTH=.39
 const REWARD="impact"
 const FINISH_CUE=""
 const GOAL="One shot: land it on the target"
-const CUE="Hold to charge · Release on target"
-const PC_CUE="WASD aim  ·  Hold and release Space"
+const CUE="Hold the target · Drag to aim · Release"
 const SCENE=preload("res://scripts/minigames/archer_scene.gd")
-const LAUNCH=Vector2(354,1130)
+const EYE=Vector3(0,2.15,0)
+const LENS=760.0
+const HORIZON=470.0
+# The button the bow is raised from, on the screen.
+const BUTTON=Vector2(360,1050)
+const BUTTON_RADIUS=88.0
+const BUTTON_REACH=128.0
+# Distance down the range in world units, by tiles, from its near to far end.
+const DISTANCE=[[33.0,39.0],[45.0,53.0]]
+# How far the enemy strays either side of the lane.
+const LANE=1.7
+const PACE=1.15
+# Where the sight aims on each class: the chest, or the rider's.
+const CHEST=[1.05,1.32,1.1,1.05,1.05,1.05]
+const HOVER=1.3
+# The sight's zoom by tiles, how long it takes to raise, and where it centers.
+# It stays wide, so the enemy is a small mark from the archer's own eye.
+const SCOPE_ZOOM=[2.1,2.5]
+const RAISE_TIME=.22
+const SCOPE_SPOT=Vector2(360,640)
+# Bow sway in world units at the target. It is plain from the moment the bow is
+# up, and grows steadily the longer the draw is held, to TIRED times as much.
+const SWAY=.78
+const SWAY_PACE=1.55
+const STEADY=.6
+const TIRED=1.7
+const FATIGUE=3.4
+# The bow stands at the lower left of the view, as in the trick shot, clear of
+# the crosshair: its grip at this screen point and depth, its arrow pointing
+# along the line of sight through the crosshair. The arrow leaves from there and
+# rises a little on the way.
+const BOW_SCREEN=Vector2(150,1110)
+const BOW_DEPTH=.9
+# The nocked arrow is a little shorter than a flying one, and sits this far
+# along it in front of the grip.
+const NOCKED_LENGTH=.9
+const NOCKED_REST=.55
+const ARC=.011
+const ARROW_LENGTH=.82
+const FLIGHT=[.62,.72]
+# The chase camera's zoom, and the share of the flight it takes to settle in.
+const CHASE_ZOOM=1.3
+const CHASE_EASE=.35
 const SHOT_HANDOFF=.60
-const HIT_POWER=.45
-const CRIT_POWER=.94
-var ball=LAUNCH
+var view=View.new(EYE,LENS,HORIZON)
+var distance=27.0
+var enemy=Vector3.ZERO
+var hover=0.0
 var hold_time=0.0
 var flight_time=0.0
 var flight_progress=0.0
 var follow_zoom=1.0
-var follow_center=Vector2(360,700)
+var follow_center=CANVAS_CENTER
+var release_zoom=1.0
+var release_center=CANVAS_CENTER
 var goal_phase=0.0
 var goal=Vector2.ZERO
 var shot=false
 var target_scale=1.0
-var aim=Vector2(360,790)
+var aim=Vector2(360,600)
+var aim_origin=aim
+# 0 with the bow lowered, 1 looking down the sight.
+var scope=0.0
+var sway_time=0.0
+var launch=Vector3.ZERO
+var strike=Vector3.ZERO
+var tip=Vector3.ZERO
+var ball=Vector2.ZERO
+# What the shot scores, decided as it leaves the bow.
+var released_grade=0
+var released_part=""
 
 func prepare():
 	super()
-	target_scale=.58 if shot_range==2 else .41
+	reset_lens()
+	var span=DISTANCE[shot_range-2]
+	distance=arcade.rng.randf_range(span[0],span[1])
+	hover=HOVER if arcade.victim.k==2 else 0.0
 	goal_phase=arcade.rng.randf_range(0,TAU)
 	update_goal()
+	aim=scope_focus()
+	aim_origin=aim
+	sway_time=arcade.rng.randf_range(3.0,9.0)
+	ball=view.project(nocked_tip(1.0,CANVAS_CENTER))
 
-func target_ground():
-	return (483.0 if shot_range==2 else 445.0)+111*target_scale
+func chest():
+	return CHEST[arcade.victim.k]*MODEL_SCALE[arcade.victim.k]
+
+# The enemy turns a little as it paces the lane.
+func enemy_yaw():
+	return .49*cos(goal_phase)-.13
 
 func update_goal():
-	var lift=(216+26*sin(goal_phase*2.4))*target_scale if arcade.victim.k==2 else 0.0
-	goal=Vector2(360+sin(goal_phase)*166*target_scale,target_ground()-111*target_scale-lift)
+	var lift=hover+.16*sin(goal_phase*2.4) if hover>0 else 0.0
+	enemy=Vector3(sin(goal_phase)*LANE,lift,EYE.z-distance)
+	goal=view.project(enemy+Vector3.UP*chest())
+	target_scale=view.pixels(distance)*model_scale/100.0
+	feet=view.project(enemy)
+	size=target_scale
+	figure_yaw=enemy_yaw()
 
-func critical_radius():
-	return hit_radius()*.5
+func target_spot():
+	return Vector3(0,0,enemy.z)
 
-func hit_radius():
-	return 81.0*target_scale+arcade.skill*1.5
+func target_ground():
+	return view.project(Vector3(enemy.x,0,enemy.z)).y
 
-func charge_time():
-	return maxf(.95,1.64-arcade.skill*.045)
+# The middle of the lane at chest height, where the sight settles.
+func scope_focus():
+	return view.project(Vector3(0,hover+chest(),EYE.z-distance))
 
-func power():
-	return minf(1.0,hold_time/charge_time())
+func scope_zoom():
+	return SCOPE_ZOOM[shot_range-2]
 
-func overcharge_time():
-	return CRIT_POWER*charge_time()+.27+.02*arcade.skill
+# The sway, in canvas pixels. It comes in as the bow comes up. Its clock starts
+# partway through, so the first moments already drift instead of sitting still.
+func sway():
+	var t=sway_time*SWAY_PACE
+	var tired=lerpf(STEADY,TIRED,clampf(hold_time/FATIGUE,0,1))
+	var amount=SWAY*view.pixels(distance)*(1.0-minf(.5,arcade.skill*.03))*smoothstep(0,1,scope)*tired
+	return Vector2(.8*sin(t*1.37)+.35*sin(t*2.9),.6*sin(t*1.03)+.3*sin(t*2.3))*amount
 
-func attack_radius():
-	return lerpf(hit_radius(),critical_radius(),smoothstep(0,CRIT_POWER,power()))
+# Where the crosshair is, sway and all. A loosed shot holds its point.
+func sight():
+	return aim if shot or flight_progress>0 else aim+sway()
 
+# What the crosshair is on right now.
+func aim_grade():
+	return judge(sight())[0]
+
+# A loosed shot keeps the grade it left the bow with.
 func shot_grade():
-	if goal.distance_to(aim)>hit_radius(): return 0
-	if hold_time>=overcharge_time() or power()<HIT_POWER: return 1
-	if power()>=CRIT_POWER and goal.distance_to(aim)<=critical_radius(): return 3
-	return 2
+	return released_grade if shot or flight_progress>0 else aim_grade()
 
 func live_grade():
-	return shot_grade() if arcade.down or shot else 0
-
-func tier_progress(tier):
-	if not (arcade.down or shot) or tier==0 or hold_time>=overcharge_time(): return 0.0
-	match tier:
-		1: return clampf(power()/HIT_POWER,0,1)
-		2:
-			if goal.distance_to(aim)>critical_radius(): return 0.0
-			return clampf(inverse_lerp(HIT_POWER,CRIT_POWER,power()),0,1)
-		3: return clampf(inverse_lerp(overcharge_time(),CRIT_POWER*charge_time(),hold_time),0,1)
-	return 0.0
-
-# Crit stays in reserve until the shot lands, so a live one reads as a Glance
-# filling toward Crit.
-func gauge_tier(tier):
-	return 1 if tier==3 and arcade.result<0 else tier
+	if arcade.down: return aim_grade()
+	return shot_grade() if shot else 0
 
 func on_grade_up():
 	pass
@@ -87,72 +159,120 @@ func on_grade_up():
 func score_fx(p):
 	var fx=arcade.fx
 	fx.impact=.35
-	fx.burst(p,fx.GOLD,26,1.22)
-	fx.wave(p,fx.WHITE,152,.29,13)
-	fx.wave(p,fx.GOLD,168,.43,6,41)
+	fx.burst(p,fx.GOLD,26,1.22/follow_zoom)
+	fx.wave(p,fx.WHITE,152/follow_zoom,.29,13/follow_zoom)
+	fx.wave(p,fx.GOLD,168/follow_zoom,.43,6/follow_zoom,41/follow_zoom)
 
-func charge_fraction():
-	return minf(1.0,hold_time/(overcharge_time()+.38))
-
-func charge_at(p):
+# Raise the bow. A point, if given, puts the crosshair there.
+func charge_at(p=null):
 	arcade.down=true
+	held=true
 	hold_time=0
-	aim=p
+	if p!=null: aim=p
+	aim_origin=aim
 	if scene: scene.aim_bow()
 
+# The crosshair stays inside the sight.
 func move_aim(delta):
-	aim=(aim+delta).clamp(Vector2(8,156),Vector2(712,1392))
+	var reach=Vector2(330,560)/scope_zoom()
+	var focus=scope_focus()
+	aim=(aim+delta).clamp(focus-reach,focus+reach)
+
+# The pointer that puts the crosshair on a point, for a drag that began at `press`.
+func finger_for(point,press=BUTTON):
+	return press+(point-aim_origin)*scope_zoom()
 
 func fire(endpoint):
 	if shot or not arcade.down or arcade.result>=0: return
-	# Freeze both positions at release. Charge only changes the grade and timing.
+	# Freeze the shot at release, with what it will hit.
 	aim=endpoint
+	var verdict=judge(aim)
+	released_grade=verdict[0]
+	released_part=verdict[1]
 	arcade.down=false
-	ball=LAUNCH
+	release_zoom=follow_zoom
+	release_center=follow_center
+	launch=nocked_tip(follow_zoom,follow_center,0.0,aim)
+	chase_from=lens.eye
+	strike=view.unproject(aim,distance)
+	tip=launch
+	ball=view.project(launch)
 	flight_time=0
 	shot=true
 	if scene: scene.fired()
 	var fx=arcade.fx
 	fx.action=.22
 	fx.history.clear()
-	fx.history.append([LAUNCH,0.0])
-	fx.wave(LAUNCH,arcade.MILK,69,.21,6)
+	trail_point(view,launch)
 	arcade.sound.emit("release")
+
+# The way the line of sight runs through the crosshair: the nocked arrow points
+# along it, so on screen it points straight at the crosshair from any spot.
+func aim_direction(at=null):
+	return (view.unproject(sight() if at==null else at,1.0)-view.eye).normalized()
+
+# The bow's grip, `drop` pixels below its place as it comes up.
+func bow_grip(zoom,center,drop=0.0):
+	return view.anchor(BOW_SCREEN+Vector2(-drop*.3,drop),BOW_DEPTH,zoom,center)
+
+func nocked_tip(zoom,center,drop=0.0,at=null):
+	return bow_grip(zoom,center,drop)+aim_direction(at)*ARROW_LENGTH*NOCKED_LENGTH*NOCKED_REST
 
 func arrow_visible():
 	return shot or (not arcade.practice and arcade.result>=0 and flight_progress>0)
 
+func arrow_point(u):
+	return launch.lerp(strike,u)+Vector3.UP*ARC*distance*4.0*u*(1.0-u)
+
+func arrow_direction(u=flight_progress):
+	return (strike-launch)+Vector3.UP*ARC*distance*4.0*(1.0-2.0*u)
+
 func follow_arrow(u):
 	flight_progress=u
-	ball=aim if u>=1.0 else LAUNCH.lerp(aim,u)
-	# Dolly along the frozen shot. The camera never feeds back into scoring.
-	var follow=smoothstep(0.0,1.0,u)
-	follow_zoom=1.0+follow*(1.34 if shot_range==2 else 1.81)
-	# Zoom around the opponent's release position so it stays on the same pixel.
-	follow_center=goal.lerp(Vector2(360,700),1.0/follow_zoom)
+	tip=arrow_point(u)
+	ball=aim if u>=1.0 else view.project(tip)
+	# The camera leaves the archer's eye and chases the arrow, keeping where it will
+	# strike in the middle of the view. It never feeds back into scoring.
+	var ease=smoothstep(0.0,CHASE_EASE,u)
+	chase(tip,arrow_direction(u),ease,enemy.z)
+	var from=CANVAS_CENTER+(aim-release_center)*release_zoom
+	frame_on(strike,from.lerp(SCOPE_SPOT,ease),lerpf(release_zoom,CHASE_ZOOM,ease))
 	if arrow_visible():
-		arcade.fx.history.append([ball,0.0])
+		trail_point(view,tip-arrow_direction(u).normalized()*ARROW_LENGTH)
+
+# While the bow is up, the view closes in on the lane, swaying with the bow.
+func update_view():
+	var ease=smoothstep(0.0,1.0,scope)
+	var zoom=lerpf(1.0,scope_zoom(),ease)
+	var focus=scope_focus()
+	follow_zoom=zoom
+	follow_center=focus-(focus.lerp(SCOPE_SPOT,ease)-CANVAS_CENTER)/zoom+sway()*.5
 
 func update(dt,_step):
 	if not shot:
-		goal_phase+=dt*1.32
+		goal_phase+=dt*PACE
 		update_goal()
-		if arcade.down: hold_time+=dt
+		scope=move_toward(scope,1.0 if arcade.down else 0.0,dt/RAISE_TIME)
+		if arcade.down:
+			hold_time+=dt
+			sway_time+=dt
+		update_view()
 		return
 	flight_time+=dt
-	var duration=.56+.08*(shot_range-2)+.06*(1.0-power())
+	var duration=FLIGHT[shot_range-2]
 	var end=1.0 if arcade.practice else SHOT_HANDOFF
 	follow_arrow(minf(end,flight_time/duration))
 	if flight_progress<end: return
 	shot=false
 	var points=shot_grade()
 	# Only Practice has a local impact. In battle the map owns the hit and reaction.
+	var mark=lens.project(strike)
 	if not arcade.practice:
 		arcade.score=points
 	elif points:
-		arcade.award(aim,points)
+		arcade.award(mark,points)
 	else:
-		arcade.fx.fail(aim)
+		arcade.fx.fail(mark)
 		arcade.cue.emit("impact",.78)
 	arcade.stop()
 
@@ -173,76 +293,98 @@ func advance_finish(_dt):
 func ignores_press():
 	return shot or arcade.down or arcade.entering
 
+# Only the target button raises the bow.
 func press_at(p):
-	charge_at(p)
+	if p.distance_to(BUTTON)>BUTTON_REACH:
+		arcade.down=false
+		return
+	charge_at()
 
 func release_at(p):
-	fire(p)
+	if not arcade.down or shot: return
+	# A quick tap is a slip, not a shot: the bow comes back down.
+	if hold_time<MIN_HOLD:
+		cancel_draw()
+		return
+	# The finger's last position counts, even with no motion before it lifts.
+	drag_to(p)
+	fire(sight())
 
+func cancel_draw():
+	arcade.down=false
+	hold_time=0
+	if scene: scene.relax()
+
+# The crosshair follows the finger's movement, not its place, so the finger never
+# covers it. Moves are finer through the sight.
 func drag_to(p):
-	aim=p
-
-func accepts_key(_key):
-	return not shot and not arcade.entering
-
-func takes_keys_while_down():
-	return arcade.keyboard
-
-func key_pressed(key,dir):
-	if key==KEY_SPACE:
-		if not arcade.down: charge_at(aim)
-	else:
-		move_aim(dir*6.0)
-		arcade.repeat_delay=.095
-
-func key_released(key):
-	if arcade.keyboard and key==KEY_SPACE and arcade.keys.has(key):
-		fire(aim)
-
-func keyboard_tick(axis,dt):
-	if not shot and arcade.repeat_delay<=0:
-		move_aim(axis*445*dt)
+	aim=aim_origin
+	move_aim((p-arcade.press)/scope_zoom())
 
 func focus_lost():
-	if arcade.down:
-		arcade.down=false
-		hold_time=0
-		if scene: scene.relax()
+	if arcade.down: cancel_draw()
 
 func apply_camera():
-	if flight_progress>0:
-		arcade.draw_set_transform(Vector2(360,700)-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
+	if follow_zoom>1.0001 or follow_center!=CANVAS_CENTER:
+		arcade.draw_set_transform(CANVAS_CENTER-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
+
+func flying():
+	return shot or (arcade.result>=0 and flight_progress>0 and flight_progress<1)
 
 func draw_behind():
-	var fx=arcade.fx
-	if shot or (arcade.result>=0 and flight_progress>0 and flight_progress<1):
-		draw_landing(aim,shot_grade(),follow_zoom)
-	var history=fx.history
-	if history.size()<2: return
-	for i in range(1,history.size()):
-		var tail=LAUNCH.direction_to(aim)*lerpf(136.0,39.0,flight_progress)
-		var a=history[i-1][0]-tail
-		var b=history[i][0]-tail
-		var u=clampf(1.0-history[i][1]/.22,0,1)
-		if u<=0: continue
-		arcade.draw_line(a,b,Color(fx.GOLD,.67*u),u*14+1,true)
-		arcade.draw_line(a,b,Color(fx.WHITE,.95*u),u*5+1,true)
+	var raised=smoothstep(0.0,1.0,scope)
+	# The sight's shade lifts as the camera leaves the archer's eye.
+	var shade=raised if flight_progress<=0 else 1.0-smoothstep(0.0,CHASE_EASE,flight_progress)
+	var mark=lens.project(strike)
+	on_screen(true)
+	if shade>0: draw_sight_shade(shade)
+	if flying():
+		var goal_screen=CANVAS_CENTER+(mark-follow_center)*follow_zoom
+		draw_speed_lines(goal_screen,1.0-.5*flight_progress)
+	on_screen(false)
+	if flying(): draw_landing(mark,shot_grade(),follow_zoom)
+	draw_trail(lens,arcade.RESULT_COLORS[shot_grade()],follow_zoom)
+
+# A soft dark ring closes in around the sight: clear inside, then a smooth fall
+# into shade toward the corners.
+func draw_sight_shade(amount):
+	const SIDES=48
+	var inner=lerpf(620.0,330.0,amount)
+	var rings=[[inner,0.0],[inner+230.0,.42*amount],[inner+900.0,.62*amount]]
+	for band in 2:
+		var from=rings[band]
+		var to=rings[band+1]
+		for i in SIDES:
+			var a=Vector2.RIGHT.rotated(i*TAU/SIDES)
+			var b=Vector2.RIGHT.rotated((i+1)*TAU/SIDES)
+			var near=Color(arcade.NAVY,from[1])
+			var far=Color(arcade.NAVY,to[1])
+			arcade.draw_primitive(PackedVector2Array([SCOPE_SPOT+a*from[0],SCOPE_SPOT+b*from[0],SCOPE_SPOT+b*to[0],SCOPE_SPOT+a*to[0]]),PackedColorArray([near,near,far,far]),PackedVector2Array())
 
 func draw():
 	if shot: return
-	var r=attack_radius()
-	var color=arcade.RESULT_COLORS[arcade.current_grade()]
-	arcade.draw_arc(goal,r,0,TAU,72,Color(arcade.NAVY,.75),9,true)
-	arcade.draw_arc(goal,r,0,TAU,72,color,5,true)
-	if not (arcade.down or arcade.keyboard): return
-	for i in 4:
-		var dir=Vector2.RIGHT.rotated(i*PI*.5)
-		var ends=[aim+dir*12,aim+dir*34]
-		arcade.stroke(ends,arcade.INK,9)
-		arcade.stroke(ends,color,4)
-	arcade.draw_circle(aim,6,arcade.INK)
-	arcade.draw_circle(aim,3,arcade.MILK)
+	var zoom=follow_zoom
 	if arcade.down:
-		# Echo the meter just above the fingertip, outside the center rings.
-		arcade.draw_arc(aim,105,-2.22,-.92,32,Color(arcade.INK,.76),11,true)
-		arcade.draw_arc(aim,105,-2.22,-2.22+1.30*charge_fraction(),32,color,6,true)
+		# The crosshair takes the color of what it is on.
+		var color=arcade.RESULT_COLORS[aim_grade()]
+		var p=sight()
+		for i in 4:
+			var dir=Vector2.RIGHT.rotated(i*PI*.5)
+			var ends=[p+dir*12/zoom,p+dir*34/zoom]
+			arcade.stroke(ends,arcade.INK,9/zoom)
+			arcade.stroke(ends,color,4/zoom)
+		arcade.draw_circle(p,6/zoom,arcade.INK)
+		arcade.draw_circle(p,3/zoom,arcade.MILK)
+		return
+	on_screen(true)
+	draw_button()
+	on_screen(false)
+
+# The button the bow is raised from, breathing gently until it's held.
+func draw_button():
+	var breath=.5+.5*sin(arcade.fx.clock*3.4)
+	var fade=1.0-smoothstep(0.0,1.0,scope)
+	arcade.draw_arc(BUTTON,BUTTON_RADIUS+10+8*breath,0,TAU,64,Color(arcade.MILK,(.28+.2*breath)*fade),5,true)
+	arcade.draw_circle(BUTTON,BUTTON_RADIUS,Color(arcade.NAVY,.72*fade))
+	arcade.draw_arc(BUTTON,BUTTON_RADIUS-3,0,TAU,64,Color(arcade.MILK,.9*fade),5,true)
+	arcade.icon("target",BUTTON.x,BUTTON.y,2.1,Color(arcade.MILK,fade))

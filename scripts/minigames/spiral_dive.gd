@@ -3,15 +3,16 @@ extends "res://scripts/minigames/minigame.gd"
 # Spiral down onto the enemy, steering through rings from behind the flier.
 # The path flies itself, so steering only moves the flier within it: an offset
 # across the path, in world units. Tilt the phone, or hold and drag anywhere.
-const GOALS=[5,9,13]
+# A Crit takes every ring (RING_COUNT).
+const GOALS=[5,9,14]
 const LIMIT=13.5
 const FINISH_LENGTH=.95
 const REWARD="score"
 const FINISH_CUE="wing"
 const GOAL="Fly through the rings"
 const CUE="Drag anywhere or tilt to steer"
-const PC_CUE="WASD to steer"
 const SCENE=preload("res://scripts/minigames/spiral_dive_scene.gd")
+const Settings=preload("res://scripts/settings.gd")
 const SPEED=14.0
 const PATH_LENGTH=LIMIT*SPEED
 # The radius of the turn, tightening as the flier descends.
@@ -74,7 +75,6 @@ var offset=Vector2.ZERO
 var drift=Vector2.ZERO
 var stick=Vector2.ZERO
 var stick_origin=Vector2.ZERO
-var key_axis=Vector2.ZERO
 var neutral=Vector3.ZERO
 var stop_distance=0.0
 var stop_offset=Vector2.ZERO
@@ -180,9 +180,16 @@ func dive_share(progress,length):
 
 # Steering as if on the screen: x is right and y is down. Ranges from -1 to 1.
 func steer_axis():
-	if arcade.down and not arcade.keyboard: return stick_axis()
-	if arcade.keyboard: return key_axis
+	if arcade.down: return stick_axis()
+	if not tilting(): return Vector2.ZERO
 	return tilt_axis(read_gravity())
+
+# Tilt steering is off when its sensitivity is turned all the way down.
+func tilting():
+	return Settings.tilt_gain()>0
+
+func cue_text():
+	return CUE if tilting() else "Drag anywhere to steer"
 
 # A dead spot at the middle, and fine control near it.
 func stick_axis():
@@ -206,7 +213,7 @@ func tilt_axis(gravity):
 	return Vector2(tilt_share(roll),tilt_share(pitch))
 
 func tilt_share(angle):
-	return clampf(sign(angle)*maxf(0,absf(angle)-TILT_SLACK)/TILT_RANGE,-1,1)
+	return clampf(sign(angle)*maxf(0,absf(angle)-TILT_SLACK)/TILT_RANGE*Settings.tilt_gain(),-1,1)
 
 func on_round_begin():
 	neutral=read_gravity()
@@ -221,12 +228,6 @@ func drag_to(p):
 func release_at(_p):
 	stick=Vector2.ZERO
 
-func keyboard_tick(axis,_dt):
-	key_axis=axis
-
-func key_pressed(_key,dir):
-	key_axis=dir
-
 func focus_lost():
 	arcade.down=false
 	stick=Vector2.ZERO
@@ -235,7 +236,7 @@ func focus_lost():
 
 func update(dt,_step):
 	var axis=steer_axis()
-	var touch=arcade.down and not arcade.keyboard
+	var touch=arcade.down
 	var top=STICK_SPEED if touch else STEER_SPEED
 	drift=drift.lerp(axis*top,1.0-exp(-dt*(STICK_RESPONSE if touch else STEER_RESPONSE)))
 	offset+=Vector2(drift.x,-drift.y)*dt
@@ -308,7 +309,7 @@ static func streak_noise(a,b):
 	return fposmod(sin(a*12.9898+b*78.233)*43758.5453,1.0)
 
 func draw():
-	if not arcade.down or arcade.keyboard: return
+	if not arcade.down: return
 	# A quiet joystick, so the thumb can start anywhere.
 	arcade.draw_arc(stick_origin,STICK_RADIUS,0,TAU,44,Color(arcade.INK,.34),9,true)
 	arcade.draw_arc(stick_origin,STICK_RADIUS,0,TAU,44,Color(arcade.MILK,.62),3,true)

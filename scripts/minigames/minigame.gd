@@ -16,7 +16,7 @@ extends RefCounted
 #   REWARD         Sound cue for scoring.
 #   FINISH_CUE     Sound cue for the end of the round, or an empty string.
 #   GOAL           What to do, shown on the briefing before a round.
-#   CUE, PC_CUE    How to do it, by touch and on a keyboard.
+#   CUE            How to do it, by touch or mouse.
 #   SCENE          The MinigameScene script that presents this game.
 var arcade
 var scene
@@ -44,6 +44,10 @@ func tiered_pace(base=1.0):
 
 func time_limit():
 	return self.LIMIT
+
+# Whether the round's clock runs yet.
+func clock_running():
+	return true
 
 func on_timeout():
 	arcade.stop()
@@ -131,27 +135,6 @@ func drag_to(_p):
 # Whether a new press is refused, such as while a shot is in the air.
 func ignores_press():
 	return false
-
-# Runs before a press replaces keyboard control.
-func before_press():
-	pass
-
-func accepts_key(_key):
-	return true
-
-# Whether more keys count while the pointer or a held key is down.
-func takes_keys_while_down():
-	return false
-
-func key_pressed(_key,_dir):
-	pass
-
-func key_released(_key):
-	pass
-
-# axis is the normalized direction of the held keys.
-func keyboard_tick(_axis,_dt):
-	pass
 
 func focus_lost():
 	pass
