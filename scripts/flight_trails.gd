@@ -4,6 +4,10 @@ extends MeshInstance3D
 # volley write depth first, so their silhouettes cut through the ribbons.
 const WHITE=Color("fffce4")
 const DEPTH=2.18
+# The enemy arrows' trails: a thin white line with a warm yellow edge.
+const VOLLEY_COLORS=[Color("ffd95e"),Color("fffbe2")]
+const VOLLEY_WIDTHS=[6.0,2.6]
+const VOLLEY_PIECES=7
 var ribbon=ImmediateMesh.new()
 var active=false
 var hoof_samples=[]
@@ -18,7 +22,7 @@ func _ready():
 	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.vertex_color_use_as_albedo=true
 	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
-	material_override=mat
+	material_override=preload("res://scripts/bloom.gd").shine(mat,1.5)
 
 func vertex(p,c):
 	ribbon.surface_set_color(c)
@@ -42,13 +46,13 @@ func reset_hooves():
 	ribbon.clear_surfaces()
 	active=false
 
-func draw_hooves(g,feet):
+# `power` is how strong the ribbon is, from 0 to 3.
+func draw_hooves(g,feet,power):
 	var now=g.fx.clock
-	var tier=g.current_grade()
-	var tint=g.RESULT_COLORS[tier]
+	var tint=preload("res://scripts/element_aura.gd").color_of(g.player.e)
 	var dt=now-hoof_time
 	if dt>0:
-		hoof_distance+=dt*(440+105*tier)
+		hoof_distance+=dt*(440+105*power)
 		hoof_samples.append([feet,now,hoof_distance])
 		hoof_time=now
 	while not hoof_samples.is_empty() and now-hoof_samples.front()[1]>.43:
@@ -66,7 +70,7 @@ func draw_hooves(g,feet):
 				var p=sample[0][side]+Vector2.DOWN*(hoof_distance-sample[2])
 				var across=Vector2.RIGHT if i==0 else previous.direction_to(p).orthogonal()
 				if across.x<0: across=-across
-				var width=(14+6*tier)*sqrt(u)*(1.0 if layer==0 else .37)
+				var width=(14+6*power)*sqrt(u)*(1.0 if layer==0 else .37)
 				var edge=across*width
 				var ink=Color(tint if layer==0 else tint.lightened(.58),u*(.73 if layer==0 else .95))
 				if i>0: strip(previous,p,radius,edge,color,ink)
@@ -89,17 +93,16 @@ func volley(g,x,goal_y,spread,p,tangent):
 	var step=10.0/maxf(1.0,tangent.length())
 	var last=p-tangent.normalized()*33
 	var normal=tangent.normalized().orthogonal()
-	var colors=[Color("ffba54"),WHITE]
-	for i in 5:
-		var earlier=minf(g.VOLLEY_START,x+(4.3+i)*step)
+	for i in VOLLEY_PIECES:
+		var earlier=minf(g.VOLLEY_START,x+(4.3+i*1.3)*step)
 		var point=g.volley_position(earlier,goal_y,spread)
 		var across=point.direction_to(last).orthogonal()
-		var a=1.0-i*.2
-		var b=maxf(0,a-.2)
+		var a=1.0-float(i)/VOLLEY_PIECES
+		var b=a-1.0/VOLLEY_PIECES
 		for layer in 2:
-			var width=6.0 if layer==0 else 2.5
-			var opacity=fade*(.39 if layer==0 else .62)
-			strip(last,point,normal*width*a,across*width*b,Color(colors[layer],opacity*a),Color(colors[layer],opacity*b))
+			var width=VOLLEY_WIDTHS[layer]
+			var opacity=fade*(.6 if layer==0 else .95)
+			strip(last,point,normal*width*a,across*width*b,Color(VOLLEY_COLORS[layer],opacity*a),Color(VOLLEY_COLORS[layer],opacity*b))
 		last=point
 		normal=across
 		if earlier==g.VOLLEY_START: break

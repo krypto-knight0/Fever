@@ -40,6 +40,25 @@ func sigil(c,p,r,turn,alpha):
 		var dir=Vector2.RIGHT.rotated(i*PI/3+turn)
 		c.shape([p+dir*(r+8),p+dir*r+dir.orthogonal()*5,p+dir*(r-8),p+dir*r-dir.orthogonal()*5],Color(WHITE,alpha))
 
+# The light the strike throws around itself, for glow_layer.gd.
+func glow(layer):
+	if phase<1.0:
+		layer.halo(a,70+40*phase,EDGE[e],.5*phase)
+		return
+	if phase<2.0:
+		var t=phase-1.0
+		var at=a.lerp(b+a.direction_to(b).orthogonal()*42 if miss else b,t)
+		if k==2: at.y-=sin(PI*t)*46
+		if k==3: at.y-=sin(PI*t)*23
+		layer.halo(at,105,EDGE[e],.75)
+		layer.halo(at,46,CORE[e],.6)
+		return
+	if miss or phase<=2.001: return
+	var fade=1.0-clampf(phase-2,0,1)
+	var reach=(1.0-pow(fade,3))*(93 if critical else 69)
+	layer.halo(b,70+reach*(2.1 if critical else 1.6),EDGE[e],(.95 if critical else .75)*fade)
+	layer.halo(b,40+reach,CORE[e],.8*fade*fade)
+
 func draw(c):
 	var dir=a.direction_to(b)
 	var side=dir.orthogonal()

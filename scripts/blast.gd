@@ -19,6 +19,7 @@ func _init():
 	if not smoke_material:
 		smoke_material=glow.duplicate()
 		smoke_material.blend_mode=BaseMaterial3D.BLEND_MODE_MIX
+		smoke_material.albedo_color=Color.WHITE
 		splinter_material=StandardMaterial3D.new()
 		splinter_material.vertex_color_use_as_albedo=true
 		splinter_material.roughness=.9

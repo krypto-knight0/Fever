@@ -12,7 +12,7 @@ const LIMIT=12.0
 const FINISH_LENGTH=.39
 const REWARD="impact"
 const FINISH_CUE=""
-const GOAL="One shot: land it on the target"
+const GOAL="One shot: aim for the head!"
 const CUE="Hold the target · Drag to aim · Release"
 const SCENE=preload("res://scripts/minigames/archer_scene.gd")
 const EYE=Vector3(0,2.15,0)
@@ -293,9 +293,19 @@ func advance_finish(_dt):
 func ignores_press():
 	return shot or arcade.down or arcade.entering
 
+func on_button(p):
+	return p.distance_to(BUTTON)<=BUTTON_REACH
+
+# Holding the target button during the briefing goes straight to aiming.
+func plays_through_briefing(p):
+	return on_button(p)
+
+func draw_over_briefing():
+	draw_button()
+
 # Only the target button raises the bow.
 func press_at(p):
-	if p.distance_to(BUTTON)>BUTTON_REACH:
+	if not on_button(p):
 		arcade.down=false
 		return
 	charge_at()
@@ -305,6 +315,7 @@ func release_at(p):
 	# A quick tap is a slip, not a shot: the bow comes back down.
 	if hold_time<MIN_HOLD:
 		cancel_draw()
+		forgive_tap()
 		return
 	# The finger's last position counts, even with no motion before it lifts.
 	drag_to(p)
@@ -324,9 +335,9 @@ func drag_to(p):
 func focus_lost():
 	if arcade.down: cancel_draw()
 
-func apply_camera():
+func apply_camera(canvas=arcade):
 	if follow_zoom>1.0001 or follow_center!=CANVAS_CENTER:
-		arcade.draw_set_transform(CANVAS_CENTER-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
+		canvas.draw_set_transform(CANVAS_CENTER-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
 
 func flying():
 	return shot or (arcade.result>=0 and flight_progress>0 and flight_progress<1)

@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
 uniform float phase;
+global uniform float bloom;
 
 void fragment() {
 	vec2 p = (UV-.5)*2.;
@@ -13,6 +14,6 @@ void fragment() {
 	vec3 sunlight = mix(vec3(1.,.996,.81),vec3(1.,.74,.27),smoothstep(-.43,.47,p.y));
 	sunlight = mix(sunlight,vec3(1.,.95,.62),smoothstep(.404,.448,r));
 	vec3 halo = mix(vec3(1.,.85,.39),vec3(1.,.98,.75),ray);
-	ALBEDO = mix(halo,sunlight,disc);
+	ALBEDO = mix(halo,sunlight,disc) * (1. + .5 * bloom * disc);
 	ALPHA = max(disc,glow+.79*rays);
 }

@@ -6,11 +6,16 @@ const World=preload("res://scripts/models.gd")
 const Sound=preload("res://scripts/sound.gd")
 const Arcade=preload("res://scripts/arcade.gd")
 const StrikeFX=preload("res://scripts/combat_fx.gd")
+const Bloom=preload("res://scripts/bloom.gd")
+const GlowLayer=preload("res://scripts/glow_layer.gd")
+const LoadingScreen=preload("res://scripts/loading_screen.gd")
+const GameLog=preload("res://scripts/game_log.gd")
 const Settings=preload("res://scripts/settings.gd")
 # The key of the slider under the finger, or empty.
 var sliding=""
 var fps_label=Label.new()
 var strike_fx
+var brackets=preload("res://scripts/map_brackets.gd").new()
 var b=Rules.new()
 var world=World.new()
 var audio=Sound.new()
@@ -20,6 +25,8 @@ var elements=[0,1,2,2]
 var draft=[]
 var draft_e=[]
 var board_seed=0
+# Where the enemies' elements start, so the first map isn't the same each launch.
+var element_turn=0
 var history=[]
 var undo_steps=[]
 var undo_index=0
@@ -54,14 +61,14 @@ var browsing=false
 var hover=Rules.NONE
 var threat=false
 var ticks=0.0
+# The loading screen, until it lifts.
+var loading
 var result=""
 var tip=""
 var tip_until=0.0
 var banner_started=-10.0
 var enemy_banner=false
-var banner_font=FontVariation.new()
-const BANNER_LENGTH=1.05
-const BANNER_HEIGHT=84.0
+var turn_banner=preload("res://scripts/turn_banner.gd").new()
 const BUTTON_WIDTH=180
 var particles=[]
 var floaters=[]
@@ -81,14 +88,57 @@ var wait_tile=Rules.NONE
 var wait_time=-1.0
 var drag_unit=null
 
+# The map's canvas is made of hundreds of small shapes, and each one it draws becomes
+# new graphics buffers. Drawing it again every frame, even while nothing moved, wore a
+# phone's graphics driver down until it crashed. So while the map waits for the player
+# it's only drawn again after a touch or a change, and now and then in case of a miss.
+const WAITING=["play","confirm","menu","practice","settings","over"]
+const STAYS_AWAKE=.6
+const REST_GAP=.5
+var awake=STAYS_AWAKE
+var rest_left=0.0
+var drawn_state=""
+
+func redraw_if_moving(dt):
+	awake-=dt
+	rest_left-=dt
+	if state!=drawn_state:
+		drawn_state=state
+		awake=STAYS_AWAKE
+	var moving=awake>0 or pointer_down or state not in WAITING or strike_fx or not particles.is_empty() or not floaters.is_empty()
+	if not moving and rest_left>0: return
+	rest_left=REST_GAP
+	queue_redraw()
+
+func pulse_brackets():
+	brackets.pulse(tile_size*(.45+.04*sin(ticks*TAU*.85)))
+	brackets.modulate.a=self_modulate.a
+
+# Round errors past this many mean the round can't go on.
+const GIVE_UP_ERRORS=90
+const PULSE_GAP=5.0
+var pulse_left=PULSE_GAP
+var errors_before=0
+var logged_state=""
+# What came of the last export, shown under its button.
+var export_note=""
+
 func _ready():
+	GameLog.begin()
 	Settings.load_saved()
+	GameLog.note("Settings: "+str(Settings.values))
 	Settings.apply_frame_rate()
-	get_viewport().msaa_3d=Settings.msaa()
-	banner_font.base_font=font
-	banner_font.variation_embolden=.85
+	Bloom.watch_view(get_viewport())
+	Bloom.refresh()
 	add_child(world)
 	add_child(audio)
+	# The light a strike throws on the map, under the strike itself.
+	var strike_glow=GlowLayer.new()
+	strike_glow.show_behind_parent=true
+	strike_glow.source=func(layer): if strike_fx: strike_fx.glow(layer)
+	add_child(strike_glow)
+	add_child(brackets)
+	add_child(turn_banner)
 	add_child(arcade)
 	arcade.hide()
 	arcade.visibility_changed.connect(queue_redraw)
@@ -108,11 +158,20 @@ func _ready():
 	# Last among the children, so it shows over the minigames too.
 	add_child(fps_label)
 	get_window().size_changed.connect(fit_layout,CONNECT_DEFERRED)
+	if Arcade.Registry.random_variants: element_turn=randi()%Rules.COLORLESS
 	new_game()
-	# Compile the minigames' shaders now, while the map is up, not mid-round.
-	arcade.warm_up.call_deferred()
+	if arcade.stage and Arcade.Registry.preloading: load_games()
 	if OS.has_feature("editor") and "--gallery" in OS.get_cmdline_user_args():
 		gallery()
+
+# Gets every minigame ready behind the loading screen, then opens on the map.
+func load_games():
+	loading=LoadingScreen.new()
+	loading.middle=700.0+bottom_extra*.5
+	add_child(loading)
+	await loading.cover(arcade)
+	loading.lift()
+	loading=null
 
 # Board tiles fit between the two full-width cards.
 func available_frame():
@@ -159,7 +218,7 @@ func new_game():
 	dragging=false
 	browsing=false
 	drag_unit=null
-	b.setup(board_seed,roster,elements)
+	b.setup(board_seed,roster,elements,element_turn)
 	fit_layout()
 	world.build(b)
 	state="play"
@@ -299,11 +358,17 @@ func open_undo():
 	if state=="play" and has_draft(): undo_steps.append(snapshot())
 	undo_steps.append(snapshot(true))
 	undo_index=undo_steps.size()-1
+	GameLog.note("Undo opened, "+str(undo_steps.size())+" steps, from "+state)
 	audio.fx("select")
 
 func show_step(index):
 	if index==undo_index: return
+	GameLog.note("Undo to step "+str(index))
 	banner_started=-10.0
+	pressed_enemy=null
+	confirming_press=false
+	wait_unit=null
+	ignores_release=false
 	undo_index=index
 	var step=undo_steps[index]
 	state=step.get("state","play")
@@ -354,6 +419,7 @@ func undo_input(pos):
 	if not undo_panel().has_point(pos):
 		history.resize(mini(undo_index,history.size()))
 		undo_steps.clear()
+		GameLog.note("Undo closed at step "+str(undo_index)+", "+state)
 		return
 	var local=pos-undo_panel().position
 	if local.x<100 or local.x>=200:
@@ -588,6 +654,8 @@ func resolve(u,v,grade,from_arcade=false):
 	u.spent=true
 	world.sync()
 
+const FLASH_ALONE=.08
+const FLASH_LENGTH=.19
 func perform_strike(u,v,grade,amount,from_arcade=false):
 	var source=world.character(u)
 	var victim=world.character(v)
@@ -644,12 +712,15 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	await rush.finished
 	b.apply_hit(v,amount,heal)
 	victim.react(amount,heal,lethal,crit,recover)
+	var hurt=amount and not heal
+	if hurt: victim.flash(FLASH_LENGTH/speed)
 	audio.fx("miss" if not amount else ("crit" if crit or heal else "hit"),[.91,1.04,1.19,1.0][u.e])
-	if amount:
-		burst(v.p,ELEMENT[u.e],21 if crit else 10)
 	popup(v.p,("+" if heal else "−")+str(amount) if amount else "Miss",grade if amount else 0)
 	var recoil=create_tween().set_parallel()
-	recoil.tween_property(strike_fx,"phase",3.0,recover)
+	# A hit unit stands out white by itself for a moment, before the burst covers it.
+	var alone=FLASH_ALONE/speed if hurt else 0.0
+	recoil.tween_property(strike_fx,"phase",3.0,recover-alone).set_delay(alone)
+	if amount: recoil.tween_callback(burst.bind(v.p,ELEMENT[u.e],21 if crit else 10)).set_delay(alone)
 	recoil.tween_property(body,"position",start,recover*.71).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if amount and not heal:
 		recoil.tween_property(struck,"position",home+direction*(.27 if crit else .16),recover*.21)
@@ -743,17 +814,18 @@ const SETTINGS_BUTTON=Rect2(107,858,506,79)
 const SETTINGS_PANEL=Rect2(55,220,610,998)
 const SETTINGS_TOP=330
 # The panel's choices, in sections that open one at a time. Each item is a slider,
-# a switch, or the row of frame rates, with its label and, for a long one, the
+# a switch, a button, or the row of frame rates, with its label and, for a long one, the
 # short name its closed section shows.
 const SETTINGS_SECTIONS=[
 	["Audio",[["slider","music","Music"],["slider","effects","Sound"]]],
-	["Controls",[["switch","tap_to_start","Tap to start minigames"],["slider","gyro","Gyro steering","Gyro"]]],
+	["Controls",[["switch","tap_to_start","Show mini-game intros"],["slider","gyro","Gyro steering","Gyro"]]],
 	["Graphics",[["slider","grass","Grass"],["frames","frame_rate","Frame rate"],["switch","shadows","Real-time shadows"],["switch","smooth","Smooth edges"],["switch","clouds","Cloud shade"],["switch","fps","Show frame rate"]]],
-	["Effects",[["slider","shake","Screen shake","Shake"],["switch","particles","Particles and trails"],["switch","blur","Blur effects"],["switch","map_fx","Battle map effects"]]]]
-const SECTION_HEIGHT=72
-const SECTION_GAP=12
+	["Effects",[["slider","bloom","Bloom"],["slider","shake","Screen shake","Shake"],["switch","particles","Particles and trails"],["switch","blur","Blur effects"],["switch","motion_blur","Motion blur"],["switch","map_fx","Battle map effects"]]],
+	["Help",[["action","log","Export game log"]]]]
+const SECTION_HEIGHT=64
+const SECTION_GAP=10
 const ITEM_GAP=8
-const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66}
+const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66,"action":98}
 var settings_open=0
 
 # Where each section's bar sits, with the open one's items laid out beneath it.
@@ -820,7 +892,7 @@ func frame_choice(i):
 func apply_settings():
 	Settings.save()
 	Settings.apply_frame_rate()
-	get_viewport().msaa_3d=Settings.msaa()
+	Bloom.refresh()
 	world.apply_settings()
 
 func flip_setting(key):
@@ -840,6 +912,9 @@ func settings_input(pos):
 		if entry[0][0]=="switch" and entry[1].has_point(pos):
 			flip_setting(entry[0][1])
 			return
+	if setting_row("log").has_point(pos):
+		export_log()
+		return
 	if frame_row().has_point(pos):
 		# A tap between choices, or on the label, takes the nearest one.
 		var nearest=0
@@ -861,6 +936,7 @@ func slide_setting(x):
 	var before=Settings.values[sliding]
 	Settings.set_slider(sliding,(x-track.position.x)/track.size.x)
 	if sliding=="grass" and Settings.values.grass!=before: world.apply_settings()
+	if sliding=="bloom" and Settings.values.bloom!=before: Bloom.refresh()
 
 func practice_card(k):
 	return Rect2(95+(k%2)*273,448+floori(k/2.0)*202,257,184)
@@ -996,27 +1072,97 @@ func leave_enemy_press(p):
 	dragging=true
 	if b.inside(p): inspect_tile(p)
 
+# Android's back button or gesture. It never quits (quit_on_go_back is off).
+func _notification(what):
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST: go_back()
+		NOTIFICATION_APPLICATION_PAUSED: GameLog.note(GameLog.AWAY)
+		NOTIFICATION_APPLICATION_RESUMED: GameLog.note(GameLog.BACK)
+		NOTIFICATION_OS_MEMORY_WARNING: GameLog.pulse("The phone is low on memory")
+
+func _exit_tree():
+	GameLog.finish()
+
+# Notes what's going on every so often, and whenever that changes, so a log that stops
+# short shows where. A round whose script keeps failing is ended with what was earned,
+# rather than left stuck.
+func keep_log(dt):
+	if state!=logged_state:
+		logged_state=state
+		errors_before=GameLog.script_errors
+		GameLog.note("State: "+state)
+	pulse_left-=dt
+	if pulse_left<=0:
+		pulse_left=PULSE_GAP
+		if state=="arcade" and arcade.active: GameLog.pulse("Playing "+arcade.round_name()+" at "+str(snappedf(arcade.t,.1))+" s, score "+str(arcade.score))
+		else: GameLog.pulse("On the map, "+state)
+	if state=="arcade" and not arcade.returning and arcade.active and GameLog.script_errors-errors_before>=GIVE_UP_ERRORS:
+		errors_before=GameLog.script_errors
+		GameLog.note("Gave up on a round that kept failing")
+		if arcade.result<0: arcade.result=arcade.grade()
+		finish_arcade(arcade.result)
+
+func log_summary():
+	if export_note: return export_note
+	return "The last launch ended unexpectedly" if GameLog.last_ended_badly else "The last few launches, for a bug report"
+
+# Asks where to save the log, or copies it if there's nowhere to ask.
+func export_log():
+	audio.fx("select")
+	var text=GameLog.report()
+	var named="Fever-log-"+Time.get_datetime_string_from_system().replace(":","-")+".txt"
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		var error=DisplayServer.file_dialog_show("Export game log",OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS),named,false,DisplayServer.FILE_DIALOG_MODE_SAVE_FILE,PackedStringArray(["*.txt;Text;text/plain"]),func(picked,paths,_filter): save_log.call_deferred(text,paths[0] if picked and not paths.is_empty() else ""))
+		if error==OK: return
+	copy_log(text)
+
+func save_log(text,to):
+	if to=="": return
+	var out=FileAccess.open(to,FileAccess.WRITE)
+	if not out:
+		copy_log(text)
+		return
+	out.store_string(text)
+	out.close()
+	export_note="Saved"
+	GameLog.note("Exported the log")
+
+func copy_log(text):
+	DisplayServer.clipboard_set(text)
+	export_note="Copied to the clipboard"
+	GameLog.note("Copied the log")
+
+# One step back out of whatever is open. On the bare map, or in a fight's own
+# minigame, there is nothing to back out of.
+func go_back():
+	if loading: return
+	if undo_steps:
+		show_step(undo_steps.size()-1)
+		undo_steps.clear()
+		return
+	match state:
+		"arcade":
+			if arcade.practice: arcade.done.emit(arcade.result)
+		"play":
+			if inspecting!=Rules.NONE: clear_inspection()
+			else: cancel_preview()
+		"practice","settings": state="menu"
+		"menu": state=menu_return
+		"confirm": state="play"
+
 func _input(event):
+	awake=STAYS_AWAKE
 	if event is InputEventMouse: event=make_input_local(event)
 	if undo_steps:
 		if event.is_action_pressed("ui_cancel"):
-			show_step(undo_steps.size()-1)
-			undo_steps.clear()
+			go_back()
 		elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 			undo_input(event.position)
 		return
 	if state=="arcade":
 		return
 	if event.is_action_pressed("ui_cancel"):
-		if state=="play":
-			if inspecting!=Rules.NONE: clear_inspection()
-			else: cancel_preview()
-		elif state in ["practice","settings"]:
-			state="menu"
-		elif state=="menu":
-			state=menu_return
-		elif state=="confirm":
-			state="play"
+		go_back()
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
@@ -1122,6 +1268,8 @@ func _input(event):
 
 func _process(dt):
 	ticks+=dt
+	keep_log(dt)
+	update_turn_banner()
 	fps_label.visible=Settings.values.fps
 	if fps_label.visible: fps_label.text=str(roundi(Engine.get_frames_per_second()))+" FPS"
 	var tempo=arcade.music_tempo() if state=="arcade" else 1.0
@@ -1131,6 +1279,7 @@ func _process(dt):
 			world.idle(ticks,actor)
 			# Fade the forecast and buttons before the minigame HUD appears.
 			self_modulate.a=1.0-smoothstep(.05,.62,arcade.entry_time/arcade.ENTRY_TIME)
+			pulse_brackets()
 		return
 	self_modulate.a=1.0
 	if state=="play" and pointer_down and not pressed_enemy and not dragging and hold_time>=0 and b.inside(cell(pressed)):
@@ -1149,17 +1298,11 @@ func _process(dt):
 		a[3]-=dt
 	particles=particles.filter(func(a):return a[2]>0)
 	floaters=floaters.filter(func(a):return a[3]>0)
-	queue_redraw()
+	pulse_brackets()
+	redraw_if_moving(dt)
 
 func bracket(p,c):
-	var o=center(p)
-	var radius=tile_size*(.45+.04*sin(ticks*TAU*.85))
-	for x in [-1,1]:
-		for y in [-1,1]:
-			var v=o+Vector2(x,y)*radius
-			var pts=[v-Vector2(x*19,0),v,v-Vector2(0,y*19)]
-			stroke(pts,Color("564f564d"),10)
-			stroke(pts,c,6)
+	brackets.mark(center(p),c)
 
 func hp_bar(x,y,w,u,after=-1):
 	box(x,y,w,11,Color("d4e1da"),6)
@@ -1320,6 +1463,11 @@ func draw_switch(row,label,enabled):
 	box(x,middle-21,77,42,MINT if enabled else DIM,23)
 	disk(x+(56 if enabled else 21),middle,16,MILK)
 
+func draw_action(row,label,detail):
+	box(row.position.x,row.position.y,row.size.x,row.size.y,MINT,20)
+	text_at(label,row.get_center().x,row.position.y+36,27)
+	text_at(detail,row.get_center().x,row.position.y+69,20)
+
 func draw_frame_rate(row):
 	var middle=row.get_center().y
 	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
@@ -1375,6 +1523,7 @@ func draw_settings():
 			"slider": draw_slider(entry[1],item[1],item[2])
 			"switch": draw_switch(entry[1],item[2],Settings.values[item[1]])
 			"frames": draw_frame_rate(entry[1])
+			"action": draw_action(entry[1],item[2],log_summary())
 func route_arrow(cells,color,offset=0.0):
 	if cells.size()<2: return
 	var points=PackedVector2Array()
@@ -1400,6 +1549,7 @@ func draw_ranges():
 			draw_circle(center(p),5,Color("effffae0"))
 
 func _draw():
+	brackets.clear()
 	if state=="arcade" and not arcade.entering:
 		return
 	var arrows=[]
@@ -1448,6 +1598,7 @@ func _draw():
 		if u.spent:
 			disk(x+25,y-17,13,INK)
 			icon("check",x+25,y-17,.47,MILK)
+	pulse_brackets()
 	for arrow in arrows: route_arrow(arrow[0],arrow[1],arrow[2])
 	if strike_fx: strike_fx.draw(self)
 	for a in particles:
@@ -1460,11 +1611,10 @@ func _draw():
 		draw_string(font,xy,a[1],HORIZONTAL_ALIGNMENT_LEFT,-1,size,a[2])
 		if a[4]:
 			var label=RESULT_NAMES[a[4]]
-			var width=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,24).x+29
-			box(a[0].x-width*.5,a[0].y-65,width,36,INK,18)
-			text_at(label,a[0].x,a[0].y-47,24,a[2])
+			var left=a[0]+Vector2(-font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,27).x*.5,-38)
+			draw_string_outline(font,left,label,HORIZONTAL_ALIGNMENT_LEFT,-1,27,9,INK)
+			draw_string(font,left,label,HORIZONTAL_ALIGNMENT_LEFT,-1,27,a[2])
 	hud()
-	if state in ["play","enemy","moving","resolve"] and not undo_steps: draw_turn_banner()
 	if state in ["menu","practice","settings"]:
 		draw_menu()
 	if state=="confirm" or state=="over":
@@ -1489,84 +1639,10 @@ func _draw():
 
 	if undo_steps: draw_undo()
 
-# Streaks thin out toward the screen edges, whatever the banner's slide offset.
-func turn_edge_fade(x):
-	return 1.0-smoothstep(.40,1.0,absf(x-360.0)/360.0)
-
-func draw_turn_streaks(y,elapsed,accent,dark,alpha):
-	# Solid, so the map can't show through. Only the fade in and out is see-through.
-	box(0,y-BANNER_HEIGHT*.5,720,BANNER_HEIGHT,Color(dark,alpha))
-	for lane in 8:
-		var seed=lane*7
-		var length=60.0+(seed%5)*19
-		var spacing=171.0+(seed%3)*26
-		var speed_px=470.0+(seed%4)*117
-		var phase=fposmod(elapsed*speed_px+seed*39.0,spacing)
-		var height=y-30+lane*8.5
-		var half_width=1.6+(seed%3)*.95
-		var color=accent.lerp(MILK,.22+.18*(seed%3))
-		var tail=Color(color,0)
-		var head=Color(color,alpha*(.72+.11*(seed%3)))
-		for copy in ceili((720.0+length)/spacing):
-			var x=phase+copy*spacing
-			var fade=turn_edge_fade(x)
-			if fade<.01: continue
-			var lit=Color(head,head.a*fade)
-			var points=PackedVector2Array([
-				Vector2(x-length,height),Vector2(x-6,height-half_width),
-				Vector2(x,height),Vector2(x-6,height+half_width)])
-			draw_polygon(points,PackedColorArray([tail,lit,lit,lit]))
-
-# t runs from the solid core at 0 to the banner's end at 1.
-func turn_checker_color(dark,accent,alpha,t,lit):
-	var contrast=smoothstep(0.0,.30,t)
-	var opacity=.97*(1.0-pow(t,1.6))
-	var tint=dark.lerp(accent,.42*contrast) if lit else dark
-	return Color(tint,alpha*opacity*(1.0 if lit else 1.0-.77*contrast))
-
-func draw_turn_gradient(x0,x1,y,h,inner,outer):
-	draw_polygon(PackedVector2Array([Vector2(x0,y),Vector2(x1,y),Vector2(x1,y+h),Vector2(x0,y+h)]),
-		PackedColorArray([inner,outer,outer,inner]))
-
-func draw_turn_panel(c,dark,accent,alpha):
-	const ROWS=6
-	var cell_size=BANNER_HEIGHT/ROWS
-	var half_core=146.0
-	# At rest the fade ends exactly on the screen edge.
-	var reach=360.0-half_core
-	var columns=ceili(reach/cell_size)
-	var top=c.y-BANNER_HEIGHT*.5
-	box(c.x-half_core,top,2*half_core,BANNER_HEIGHT,Color(dark,alpha*.97))
-	for column in columns:
-		for row in ROWS:
-			var lit=(row+column)%2==0
-			var inner=turn_checker_color(dark,accent,alpha,column*cell_size/reach,lit)
-			var outer=turn_checker_color(dark,accent,alpha,minf(1.0,(column+1)*cell_size/reach),lit)
-			for side in [-1,1]:
-				var x=c.x+side*(half_core+column*cell_size)
-				draw_turn_gradient(x,x+side*cell_size,top+row*cell_size,cell_size,inner,outer)
-	var rim=Color(accent,alpha)
-	for y in [top,top+BANNER_HEIGHT-3]:
-		box(c.x-half_core,y,2*half_core,3,rim)
-		for side in [-1,1]:
-			var x=c.x+side*half_core
-			draw_turn_gradient(x,x+side*reach,y,3,rim,Color(accent,0))
-
-func draw_turn_banner():
-	var age=(ticks-banner_started)/BANNER_LENGTH
-	if age<0 or age>=1: return
-	var arrive=smoothstep(0.0,.22,age)
-	var leave=smoothstep(.68,1.0,age)
-	var alpha=arrive*(1.0-leave)
-	if alpha<.001: return
-	var y=(1400.0+bottom_extra+safe_bottom)*.5
-	var accent=Color("ff705e") if enemy_banner else Color("64bdff")
-	var dark=Color("832c40") if enemy_banner else Color("204879")
-	draw_turn_streaks(y,ticks-banner_started,accent,dark,alpha)
-	var x=360-130*(1.0-arrive)+180*leave
-	var c=Vector2(x,y)
-	draw_turn_panel(c,dark,accent,alpha)
-	draw_string(banner_font,c+Vector2(-170,17),"Enemy Turn" if enemy_banner else "Player Turn",HORIZONTAL_ALIGNMENT_CENTER,340,48,Color(MILK,alpha))
+func update_turn_banner():
+	var elapsed=ticks-banner_started
+	if state not in ["play","enemy","moving","resolve"] or undo_steps: elapsed=-1.0
+	turn_banner.show_at(elapsed,enemy_banner,(1400.0+bottom_extra+safe_bottom)*.5)
 
 func draw_undo():
 	var corner=undo_panel().position
@@ -1588,7 +1664,7 @@ func snap(id):
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var folder=OS.get_environment("FEVER_SCREENSHOTS")
-	if folder.is_empty(): folder=ProjectSettings.globalize_path("res://screenshots")
+	if folder.is_empty(): folder=ProjectSettings.globalize_path("res://").path_join("../screenshots").simplify_path()
 	DirAccess.make_dir_recursive_absolute(folder)
 	get_viewport().get_texture().get_image().save_png(folder.path_join(id+".png"))
 

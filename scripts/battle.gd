@@ -21,6 +21,10 @@ const FOES = [Vector2i(3,CENTER_ROW-1),Vector2i(1,CENTER_ROW-3),Vector2i(5,CENTE
 const DIR = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]
 const NONE = Vector2i(-1,-1)
 const MULT = [0.0,0.5,1.0,1.5]
+# How much an element advantage adds to the attacker's Atk, or a disadvantage takes off.
+const ELEMENT_EDGE = 0.2
+# What a class multiplies its Atk by against another, as attacker: {target: times}.
+const CLASS_EDGE = {3:{2:1.4}}
 var tiles = {}
 var units = []
 var layout = 0
@@ -45,15 +49,39 @@ func element_count(k):
 func make_unit(k,e,p,enemy):
 	return { "k":k, "e":posmod(e,element_count(k)), "p":p, "foe":enemy, "hp":STATS[k][0], "s":STATS[k].duplicate(), "spent":false }
 
-func setup(board_seed, roster, elements):
+# Which element each enemy has, the nearest one first. The nearest goes round Fire, Water
+# and Thunder from map to map, starting from `turn`. The others mix the rest, so a squad
+# always has all three, and now and then a class that can be is Colorless.
+func enemy_elements(board_seed,classes,turn):
+	var mix=RandomNumberGenerator.new()
+	mix.seed=hash([board_seed,turn])
+	var nearest=posmod(2+board_seed+turn,COLORLESS)
+	var rest=[(nearest+1)%COLORLESS,(nearest+2)%COLORLESS,mix.randi_range(0,COLORLESS-1)]
+	for i in range(2,0,-1):
+		var j=mix.randi_range(0,i)
+		var kept=rest[i]
+		rest[i]=rest[j]
+		rest[j]=kept
+	var picked=[nearest]+rest
+	for i in range(1,4):
+		if element_count(classes[i])>COLORLESS and mix.randf()<.25: picked[i]=COLORLESS
+	return picked
+
+func setup(board_seed, roster, elements, element_turn=0):
 	rng.seed = board_seed
 	layout = board_seed % 4
 	round_no = 1
 	units.clear()
+	var foes=[]
 	for i in 4:
 		units.append(make_unit(roster[i], elements[i], START[i], false))
 		var enemy_class = [0,4,1,3][i] if board_seed == 0 else (rng.randi_range(0,4) if i != 3 else rng.randi_range(0,5))
-		units.append(make_unit(enemy_class, 2 if i==0 else rng.randi_range(0,element_count(enemy_class)-1), FOES[i], true))
+		# Still drawn, so each map keeps the land it always had.
+		if i>0: rng.randi_range(0,element_count(enemy_class)-1)
+		foes.append(enemy_class)
+		units.append(make_unit(enemy_class, 0, FOES[i], true))
+	var mixed=enemy_elements(board_seed,foes,element_turn)
+	for i in 4: units[i*2+1].e=mixed[i]
 	var north_fort=Vector2i(1+posmod(board_seed,2),CENTER_ROW-1)
 	var forts=[north_fort,Vector2i(W-1,ROWS-1)-north_fort]
 	for attempt in 40:
@@ -190,6 +218,17 @@ func triangle(u,v):
 		return 0
 	return 1 if (u.e+2)%3==v.e else -1
 
+func class_edge(u,v):
+	return CLASS_EDGE.get(u.k,{}).get(v.k,1.0) if u.foe!=v.foe else 1.0
+
+# What these two multiply the attacker's Atk by. Element and class stack.
+func edge(u,v):
+	return (1.0+triangle(u,v)*ELEMENT_EDGE)*class_edge(u,v)
+
+# The attacker's Atk against this target, before the target's defense.
+func attack(u,v):
+	return roundi(u.s[2 if u.k in [4,5] else 1]*edge(u,v))
+
 func cover_percent(unit,p=NONE):
 	return 0 if unit.k==2 else COVER_PERCENT[tiles[unit.p if p==NONE else p]]
 
@@ -203,8 +242,7 @@ func power(u,v,grade=2,defender_tile=NONE):
 		if u.k!=5: return 0
 		return mini(v.s[0]-v.hp,roundi((u.s[2]-2)*MULT[grade]))
 	var magic=u.k in [4,5]
-	var base=maxi(2,u.s[2 if magic else 1]-defense(v,magic,defender_tile))
-	return maxi(1,roundi(base*(1+triangle(u,v)*0.25)*MULT[grade]))
+	return maxi(1,roundi(maxi(2,attack(u,v)-defense(v,magic,defender_tile))*MULT[grade]))
 
 func forecast(u,v,grade,attacker_tile=NONE):
 	var amount=power(u,v,grade)
@@ -267,7 +305,7 @@ func ai(u):
 			if u.foe!=v.foe:
 				var dmg=power(u,v)
 				var safe=dmg>=v.hp or not in_range(v.k,v.p,p)
-				score=1000+int(safe)*400+triangle(u,v)*100+mini(dmg,v.hp)+int(dmg>=v.hp)*32
+				score=1000+int(safe)*400+(edge(u,v)-1.0)*500+mini(dmg,v.hp)+int(dmg>=v.hp)*32
 			elif u.k==5:
 				score=2000+power(u,v)*4-float(v.hp)/v.s[0]
 			else:

@@ -12,7 +12,7 @@ const LIMIT=20.0
 const FINISH_LENGTH=.74
 const REWARD="impact"
 const FINISH_CUE=""
-const GOAL="Three arrows: hit your foe, aim for the head"
+const GOAL="Three arrows: aim for the head!"
 const CUE="Drag down to arc the shot · Release"
 const SCENE=preload("res://scripts/minigames/trick_shot_scene.gd")
 # The camera stands to the right of the archer, so a shot's arc crosses the view.
@@ -298,7 +298,8 @@ func update(dt,_step):
 		return
 	if arriving and flight_time>=arrival:
 		fly_to(arrival)
-		var verdict=judge(ball)
+		# One that met the ground on the way down scores nothing, as its mark showed.
+		var verdict=judge(ball) if tip.y>0 else [0,""]
 		if verdict[0]>0 or tip.y<=0:
 			land(verdict[0],verdict[1])
 			return
@@ -385,6 +386,10 @@ func busy():
 func ignores_press():
 	return busy() or arcade.down or arcade.entering
 
+# A hold anywhere draws the bow, so it does during the briefing too.
+func plays_through_briefing(_p):
+	return true
+
 func press_at(_p):
 	pull=Vector2.ZERO
 	start_pull()
@@ -395,7 +400,9 @@ func drag_to(p):
 func release_at(p):
 	drag_to(p)
 	# A quick tap is a slip, not a shot.
-	if pull_time<MIN_HOLD: pull=Vector2.ZERO
+	if pull_time<MIN_HOLD:
+		pull=Vector2.ZERO
+		forgive_tap()
 	release_shot()
 
 func focus_lost():
@@ -404,9 +411,9 @@ func focus_lost():
 		pull=Vector2.ZERO
 		if scene: scene.relax()
 
-func apply_camera():
+func apply_camera(canvas=arcade):
 	if follow_zoom>1.0001 or follow_center!=CANVAS_CENTER:
-		arcade.draw_set_transform(CANVAS_CENTER-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
+		canvas.draw_set_transform(CANVAS_CENTER-follow_center*follow_zoom,0,Vector2.ONE*follow_zoom)
 
 func draw_score():
 	# The arrows left say it all. The range only shows on Practice's range button.

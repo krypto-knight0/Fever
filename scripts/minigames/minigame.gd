@@ -49,6 +49,17 @@ func time_limit():
 func clock_running():
 	return true
 
+# The timer bar across the top: how full it is, and its color.
+func timer_share():
+	return maxf(0,1-arcade.t/time_limit())
+
+func timer_color():
+	return arcade.GOLD if arcade.normal_reached() and arcade.flawless and arcade.result<0 else arcade.MINT
+
+# Puts a stand-in round in the state this grade is played in, for the warm-up.
+func rehearse(tier):
+	arcade.score=0 if tier==0 else arcade.goals()[tier-1]
+
 func on_timeout():
 	arcade.stop()
 
@@ -132,12 +143,30 @@ func release_at(_p):
 func drag_to(_p):
 	pass
 
+# Whether the game follows every finger itself, through the three calls below. It still
+# gets the mouse through the three above.
+func tracks_touches():
+	return false
+
+func touch_down(_id,_p):
+	pass
+
+func touch_move(_id,_p):
+	pass
+
+func touch_up(_id,_p):
+	pass
+
 # Whether a new press is refused, such as while a shot is in the air.
 func ignores_press():
 	return false
 
 func focus_lost():
 	pass
+
+# Whether a press here during the briefing closes it and is also the first move.
+func plays_through_briefing(_p):
+	return false
 
 # A tap during Practice. Return true if the game used it.
 func practice_tap(_p):
@@ -153,8 +182,16 @@ func draw_behind():
 func draw():
 	pass
 
+# Controls that already work during the briefing, kept clear of its shade.
+func draw_over_briefing():
+	pass
+
 # A canvas transform for the play field, such as a follow camera's zoom.
-func apply_camera():
+func apply_camera(_canvas=arcade):
+	pass
+
+# Light the game's own drawing throws around itself, on a glow_layer.gd.
+func draw_glow(_layer):
 	pass
 
 # The readout at the left of the HUD's dark panel.

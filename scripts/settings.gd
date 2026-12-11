@@ -2,12 +2,12 @@ extends RefCounted
 
 # The player's choices, kept between launches. The graphics all start on, so only
 # a phone that needs the help looks any different.
-const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"gyro":.5,"tap_to_start":true,"fps":false,"frame_rate":1,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true,"shake":.5}
+const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"gyro":.5,"tap_to_start":true,"fps":false,"frame_rate":1,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true,"shake":.5,"bloom":.5,"motion_blur":true}
 # Low, Medium and High run at half, all and one and a half of the screen's own rate.
 const FRAME_RATES=["Low","Med","High"]
 const FRAME_SHARES=[.5,1.0,1.5]
 const FALLBACK_HZ=60.0
-const SLIDERS=["music","effects","grass","gyro","shake"]
+const SLIDERS=["music","effects","grass","gyro","shake","bloom"]
 const SLIDER_STEP=.05
 const SILENCE=-60.0
 const SUN_BOOST=3.0
@@ -75,5 +75,13 @@ static func thin_grass(node):
 static func sun_energy(energy):
 	return energy if values.shadows else energy*SUN_BOOST
 
-static func msaa():
-	return Viewport.MSAA_2X if values.smooth else Viewport.MSAA_DISABLED
+# Godot 4.7's Compatibility renderer leaks a framebuffer every frame on Android while
+# a view has both MSAA and bloom, until the phone runs out of memory (godot#124258,
+# fixed in 4.8). There, a view with bloom draws a little large and scales down instead.
+static var msaa_leaks=OS.get_name()=="Android"
+const SUPERSAMPLE=1.25
+
+static func smooth_edges(view,bloom):
+	var large=values.smooth and bloom and msaa_leaks
+	view.msaa_3d=Viewport.MSAA_2X if values.smooth and not large else Viewport.MSAA_DISABLED
+	view.scaling_3d_scale=SUPERSAMPLE if large else 1.0

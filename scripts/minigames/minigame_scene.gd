@@ -31,7 +31,8 @@ var warm_props=[]
 
 func warm_prop(node,at,size=1.0):
 	add_child(node)
-	node.position=at
+	# Some effects set themselves loose in the world, so place it there.
+	node.global_position=to_global(at)
 	node.scale=Vector3.ONE*size
 	warm_props.append(node)
 	return node
@@ -44,9 +45,11 @@ func warm_material(material,at):
 	box.material_override=material
 	return warm_prop(box,at)
 
-# Clears the warm-up's props once they've been drawn.
+# Clears the warm-up's props once they've been drawn, keeping what they compiled.
 func cool():
-	for node in warm_props: node.queue_free()
+	for node in warm_props:
+		stage.keep_looks(node)
+		node.queue_free()
 	warm_props.clear()
 
 func enter():
@@ -71,6 +74,10 @@ func reward():
 	pass
 
 func conclude():
+	pass
+
+# Plays this game's one-off effects at once, in a rehearsal (ArcadeStage.rehearse).
+func show_off():
 	pass
 
 # A camera-facing quad for painted ground.

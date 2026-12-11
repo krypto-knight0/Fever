@@ -30,6 +30,8 @@ var spent=false
 var map_surfaces=[]
 var traveling=false
 var feathers=0.0
+var flash_tween:Tween
+static var flash_material:StandardMaterial3D
 
 static func scene(id):
 	if not scenes.has(id):
@@ -157,6 +159,21 @@ func plumage():
 			feather.rotation.z=sign_x*(.61-i*.16)
 			feather.material_override=white
 			pivot.add_child(feather)
+
+# Turns the unit white for a moment, as it's hit.
+func flash(duration):
+	if not flash_material:
+		flash_material=StandardMaterial3D.new()
+		flash_material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		preload("res://scripts/bloom.gd").shine(flash_material,1.7)
+	if flash_tween: flash_tween.kill()
+	whiten(flash_material)
+	flash_tween=create_tween()
+	flash_tween.tween_interval(duration)
+	flash_tween.tween_callback(whiten.bind(null))
+
+func whiten(material):
+	for part in find_children("*","MeshInstance3D",true,false): part.material_overlay=material
 
 func _process(dt):
 	if not is_visible_in_tree(): return

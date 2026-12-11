@@ -73,6 +73,13 @@ func prepare():
 func clock_running():
 	return held
 
+# A quick tap that only closed the briefing isn't the first hold, so the clock
+# goes back to waiting for one.
+func forgive_tap():
+	if not arcade.brief_press: return
+	held=false
+	arcade.t=0
+
 # --- Hitboxes -------------------------------------------------------------------
 
 # A point of the figure, turned from the yaw it was measured at to the one it

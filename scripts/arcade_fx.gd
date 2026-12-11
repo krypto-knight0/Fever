@@ -125,6 +125,19 @@ func fall_offset(i):
 	var distance=drops[i][0]
 	return -minf(90,32+distance*17)*pow(1-u,3)+sin(PI*u)*8
 
+# The light round the bursts and rings, for glow_layer.gd.
+func glow(layer):
+	for w in waves:
+		var u=w[6]/w[3]
+		var r=lerpf(w[5],w[2],1.0-pow(1.0-u,2))
+		var width=1+w[4]*(1-u)
+		var light=minf(.5,.2*layer.Bloom.gain())*(1.0-u)
+		for spread in [2.6,4.6]: layer.draw_arc(w[0],r,0,TAU,52,Color(w[1],light),width*spread,true)
+	for a in particles:
+		if a[5]=="dust": continue
+		var u=a[7]/a[3]
+		layer.halo(a[0],a[4]*(1-u*.73)*3.6,a[2],.5*minf(1.0,2.1*(1-u)))
+
 func draw(g):
 	for w in waves:
 		var u=w[6]/w[3]

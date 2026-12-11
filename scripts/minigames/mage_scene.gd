@@ -51,6 +51,8 @@ func render():
 	for i in 36:
 		var p=game.gem_pos(i)+Vector2(0,drop)
 		var color=TILE if (i+floori(i/6.0))%2 else Color("2e4360")
+		# Gems of the mage's own element stand out: they count double.
+		if game.gems[i]==arcade.player.e: color=color.lerp(arcade.ELEMENT[arcade.player.e],.42)
 		stage.prop("shape-cube-rounded",p.x,p.y,-48,98,98,29,Vector3.ZERO,GOLD if group.has(i) else color)
 		if i!=game.picked and not (arcade.result>=0 and game.matched_gems.any(func(gem):return gem[0]==game.gem_pos(i))):
 			var fall=arcade.fx.fall_offset(i)

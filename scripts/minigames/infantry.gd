@@ -6,12 +6,13 @@ const LIMIT=9.0
 const FINISH_LENGTH=.72
 const REWARD="slice"
 const FINISH_CUE="slice"
-const GOAL="Break the shields and avoid the saws"
-const CUE="Swipe through several at once"
+const GOAL="Break shields, avoid saws"
+const CUE="Swipe through multiple to combo"
 const SCENE=preload("res://scripts/minigames/infantry_scene.gd")
-const SHIELD_COLORS=[Color("f5b550"),Color("90c4dc"),Color("ffc969")]
 const SWIPE_TIME=.36
 const View=preload("res://scripts/minigames/archery_view.gd")
+const Aura=preload("res://scripts/element_aura.gd")
+const SlashTrail=preload("res://scripts/minigames/slash_trail.gd")
 const CANVAS_CENTER=Vector2(360,700)
 # A real 3D meadow through a lens, high over the warrior's shoulder, looking down
 # -z without turning. Shields fly on a touch plane this far in front of the eye.
@@ -86,7 +87,7 @@ func begin_swipe(p):
 	swipe_length=0
 	swipe_axis=Vector2.ZERO
 	trail.clear()
-	trail.append([p,.16])
+	trail.append([p,SlashTrail.LIFE])
 
 func slice(a,b):
 	var delta=b-a
@@ -101,7 +102,7 @@ func slice(a,b):
 	if swipe_length>930:
 		b-=delta.normalized()*(swipe_length-930)
 		swipe_left=0
-	trail.append([b,.16])
+	trail.append([b,SlashTrail.LIFE])
 	var hits=[]
 	for o in items.duplicate():
 		var p=Geometry2D.get_closest_point_to_segment(o[0],a,b)
@@ -122,16 +123,15 @@ func slice(a,b):
 		swipe_hits+=1
 		combo=swipe_hits
 		combo_time=.47
-		arcade.fx.slash(o[0],delta,SHIELD_COLORS[o[2]])
+		arcade.fx.slash(o[0],delta,Aura.shield_colors(arcade.victim.e)[1])
+		if scene: scene.break_shield(o,delta)
 		arcade.award(o[0],mini(3,swipe_hits))
 		if arcade.result>=0: break
 
 func update(dt,_step):
 	swipe_left=maxf(0,swipe_left-dt)
 	combo_time=maxf(0,combo_time-dt)
-	for a in trail:
-		a[1]-=dt
-	trail=trail.filter(func(a):return a[1]>0)
+	SlashTrail.age(trail,dt)
 	if arcade.t>=next_spawn and spawned<wave_sizes.size():
 		spawn_slice()
 	for o in items.duplicate():
@@ -168,37 +168,12 @@ func focus_lost():
 	arcade.down=false
 	swipe_left=0
 
-# One blade of light along the finger: widest at the finger, tapering to a point
-# behind, in a glow of the grade's color around a white-hot edge. It flares
-# with each shield it breaks.
-const SLASH_WIDTH=30.0
-const SLASH_LAYERS=[[2.4,.26,0.0],[1.4,.9,.18],[.48,1.0,1.0]]
+# The blade of light flares with each shield it breaks.
+func draw_glow(layer):
+	SlashTrail.glow(layer,trail,Aura.color_of(arcade.player.e))
 
 func draw_slash():
-	var n=trail.size()
-	if n<2: return
-	var grade=arcade.RESULT_COLORS[arcade.current_grade()]
-	var boost=1.0+.7*combo_time/.47
-	var points=[]
-	var widths=[]
-	for i in n:
-		var along=float(i)/(n-1)
-		points.append(trail[i][0])
-		widths.append(SLASH_WIDTH*boost*(trail[i][1]/.16)*(.15+.85*along))
-	for layer in SLASH_LAYERS:
-		var color=Color(grade.lerp(arcade.MILK,layer[2]),layer[1])
-		for i in range(1,n):
-			var a=points[i-1]
-			var b=points[i]
-			if a.distance_squared_to(b)<.25: continue
-			var side=(b-a).orthogonal().normalized()
-			var wa=widths[i-1]*layer[0]*.5
-			var wb=widths[i]*layer[0]*.5
-			arcade.shape([a+side*wa,b+side*wb,b-side*wb,a-side*wa],color)
-			# Opaque layers round off their joints; the soft glow would double up.
-			if layer[1]>=.9: arcade.disk(b.x,b.y,wb,color)
-	var head=points[-1]
-	arcade.disk(head.x,head.y,widths[-1]*.9,Color(arcade.MILK,.35*boost))
+	SlashTrail.draw(arcade,trail,Aura.color_of(arcade.player.e),(.85+.12*arcade.current_grade())*(1.0+.7*combo_time/.47))
 
 func draw():
 	for o in items:

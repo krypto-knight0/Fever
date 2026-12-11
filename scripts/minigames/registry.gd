@@ -13,13 +13,17 @@ const GAMES=[
 	preload("res://scripts/minigames/healer.gd"),
 	preload("res://scripts/minigames/trick_shot.gd"),
 	preload("res://scripts/minigames/spiral_dive.gd"),
+	preload("res://scripts/minigames/wild_ride.gd"),
+	preload("res://scripts/minigames/shield_rush.gd"),
 ]
 # The games each class chooses between. The first is its default.
-const VARIANTS=[[0],[1],[2,7],[3,6],[4],[5]]
+const VARIANTS=[[0,9],[1,8],[2,7],[3,6],[4],[5]]
 # Tests turn this off to get each class's default game every time.
 static var random_variants=true
 # Tests turn this off to play rounds without tapping past each briefing.
 static var briefings=true
+# Tests turn this off to skip the loading screen. Games then load as they're played.
+static var preloading=true
 # The player's choice from the Squad menu, kept between launches.
 const RANDOM=0
 const FIRST=1
@@ -35,6 +39,12 @@ static func pick(class_id):
 		# A class with no alternate yet keeps its only game.
 		SECOND: return options[mini(1,options.size()-1)]
 	return options[randi()%options.size()]
+
+# The class that plays this game.
+static func class_of(id):
+	for class_id in VARIANTS.size():
+		if id in VARIANTS[class_id]: return class_id
+	return 0
 
 static func load_mode():
 	var settings=ConfigFile.new()

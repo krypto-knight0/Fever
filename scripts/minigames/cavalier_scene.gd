@@ -49,6 +49,13 @@ static var dust_material:StandardMaterial3D
 var blasted_at=-1.0
 # Which row and lane each blast went up in, so it rides on with the road.
 var blast_rides=[]
+# How long the camera's shutter stays open, in seconds, for the motion blur.
+var shutter=.045
+# The land's motion past the camera, measured from how it's drawn, so it stops,
+# stumbles and swerves with the ride.
+var motion=Vector3.ZERO
+var last_land=Vector2.ZERO
+var last_clock=0.0
 var tree_shapes={}
 var stake_size=Vector3.ONE
 var stake_lift=0.0
@@ -64,7 +71,8 @@ func _init():
 
 func build():
 	super()
-	ground_material.shader=preload("res://scripts/shaders/ride_ground.gdshader")
+	blur.shader=preload("res://scripts/shaders/ride_blur.gdshader")
+	ground_material.shader=ground_shader()
 	ground.mesh=land_mesh()
 	ground.material_override=ground_material
 	ground.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -76,10 +84,16 @@ func build():
 		blasts.append(blast)
 		blast_rides.append(null)
 
+func ground_shader():
+	return preload("res://scripts/shaders/ride_ground.gdshader")
+
+func rules():
+	return load("res://scripts/minigames/cavalier.gd")
+
 # The land as one grid: fine rows close by and over the crest, coarse far off.
 # Wider rows reach the screen's edges at every distance.
 func land_mesh():
-	var Game=load("res://scripts/minigames/cavalier.gd")
+	var Game=rules()
 	var rows=[]
 	var a=-14.0
 	while a<900.0:
@@ -117,7 +131,7 @@ func land_mesh():
 
 func plant_land():
 	# Planted before any round too, so the rules come from the script itself.
-	Ride=load("res://scripts/minigames/cavalier.gd")
+	Ride=rules()
 	var rng=RandomNumberGenerator.new()
 	rng.seed=41
 	plant_valley(rng)
@@ -224,6 +238,10 @@ func enter():
 	ground_material.set_shader_parameter("haze_far",haze_far)
 	ground_material.set_shader_parameter("cloud_shade_on",Settings.values.clouds)
 	prepare_road_materials()
+	haze.visible=Settings.values.blur or Settings.values.motion_blur
+	blur.set_shader_parameter("reach",.0024 if Settings.values.blur else 0.0)
+	motion=Vector3.ZERO
+	last_clock=-1.0
 	blasted_at=-1.0
 	blast_rides.fill(null)
 	for blast in blasts: blast.quiet()
@@ -241,12 +259,8 @@ func warm():
 		warm_material(source,Vector3(x,2.4,2.5))
 		warm_material(road_fade_materials[source],Vector3(x,3.0,2.5))
 		x+=.45
-	# And the hooves' dust, and each element's hoof trail.
+	# And the hooves' dust.
 	warm_prop(kicked_dust(),Vector3(1.5,3.0,2.5)).emitting=true
-	for element in 3:
-		var trail=HoofTrail.new()
-		trail.element=element
-		warm_prop(trail,Vector3(-1+element,3.6,2.5))
 
 func actors_ready():
 	var hero=stage.hero
@@ -256,7 +270,6 @@ func actors_ready():
 		var trail=HoofTrail.new()
 		trail.element=arcade.player.e
 		add_child(trail)
-		trail.set_color(arcade.RESULT_COLORS[arcade.current_grade()])
 		hoof_trails.append(trail)
 		var dust=kicked_dust()
 		add_child(dust)
@@ -274,21 +287,25 @@ func leave():
 	hoof_dust.clear()
 	for blast in blasts: blast.quiet()
 
-func grade_changed(tier,tint):
+func grade_changed(tier,_tint):
 	trail_tier=tier
-	for trail in hoof_trails: trail.set_grade(tier,tint)
+	for trail in hoof_trails: trail.set_grade(tier)
 
-# Soft puffs of the road's dust, thrown back from a hoof at the road's speed.
+# How strong the hooves' ribbon is, from 0 to 3.
+func trail_power():
+	return float(trail_tier)
+
+# Faint puffs of the road's dust, thrown back from a hoof at the road's speed.
 func kicked_dust():
 	var dust=CPUParticles3D.new()
 	dust.top_level=true
 	dust.local_coords=false
-	dust.amount=14
-	dust.lifetime=.5
+	dust.amount=7
+	dust.lifetime=.38
 	dust.emitting=false
 	dust.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var puff=QuadMesh.new()
-	puff.size=Vector2.ONE*.55
+	puff.size=Vector2.ONE*.4
 	dust.mesh=puff
 	dust.material_override=dusty()
 	dust.emission_shape=CPUParticles3D.EMISSION_SHAPE_SPHERE
@@ -306,7 +323,7 @@ func kicked_dust():
 	dust.scale_amount_curve=grow
 	var fade=Gradient.new()
 	fade.offsets=PackedFloat32Array([0,.2,1])
-	fade.colors=PackedColorArray([Color(.96,.9,.8,0),Color(.96,.9,.8,.75),Color(.9,.84,.74,0)])
+	fade.colors=PackedColorArray([Color(.96,.9,.8,0),Color(.96,.9,.8,.4),Color(.9,.84,.74,0)])
 	dust.color_ramp=fade
 	return dust
 
@@ -333,14 +350,21 @@ static func dusty():
 	dust_material=m
 	return m
 
+# A barrel going up beside lit hooves, whose lights fall on the same things, as a row
+# fades past.
+func show_off():
+	if game.items: arcade.t=game.items[0][0]+.1
+	for i in 2: blasts[i].boom(stage.hero.position+Vector3(2.0*(i*2-1),.7,0))
+
 func conclude():
 	stage.other.show()
 	stage.other.play("Melee_Blocking")
 
 # Rows are drawn opaque, with the models' own materials. The row nearest the
-# rider uses a copy that blends after a depth pre-pass, so it keeps its own depth
-# like a solid: nothing inside it shows through, at any opacity. (Dithering with
-# alpha hash did not fade on phones; it drew the rows a flat gray-green.) At full
+# rider uses a copy that blends, but still writes its depth like a solid, so next to
+# nothing inside it shows through. (A depth pre-pass would keep the land from being
+# drawn behind it, and the blur then smeared that hole into a white outline. Dithering
+# with alpha hash did not fade on phones; it drew the rows a flat gray-green.) At full
 # opacity the two look the same, so the lead row never swaps materials as it
 # passes.
 func prepare_road_materials():
@@ -361,7 +385,9 @@ func prepare_road_materials():
 
 static func fading_copy(source):
 	var fade=source.duplicate()
-	fade.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	fade.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	fade.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	fade.cull_mode=BaseMaterial3D.CULL_BACK
 	return fade
 
 # A tree from the forest pack, standing on `foot`, keeping the model's shape.
@@ -383,6 +409,7 @@ func place_scene():
 	# Cloud shade lies on the land, so it rides the road toward the rider.
 	ground_material.set_shader_parameter("shade_center",Vector2(-6.0+9.0*sin(t*.21),scroll-fposmod(scroll+30.0,90.0)+60.0))
 	place_rider()
+	blur_motion(Vector2(0,scroll))
 	place_verges(scroll)
 	if arcade.result>=0:
 		place_opponent()
@@ -411,12 +438,12 @@ func place_scene():
 	# The passing row goes last, behind the rider as it fades.
 	if passing:
 		var q=1+(t-passed[0])/game.APPROACH
-		road_obstacle(passed,q,1.0,road_fade_materials,true)
+		road_obstacle(passed,q,1.0,road_fade_materials,game.passed_at==blasted_at)
 
-# The barrels in a row blow up as they reach the rider, passed or rammed.
+# The barrels in a row blow up just behind the rider, or as they're rammed.
 func set_off_blasts():
 	var passed=game.passed_row
-	if passed.is_empty() or not (passed[1] is Array) or game.passed_at==blasted_at: return
+	if passed.is_empty() or not (passed[1] is Array) or game.passed_at==blasted_at or not game.blast_due(): return
 	blasted_at=game.passed_at
 	var i=0
 	for lane in passed[1]:
@@ -426,6 +453,7 @@ func set_off_blasts():
 		blast_rides[slot]=[passed[0],(lane-1)*game.LANE]
 		blasts[slot].boom(blast_spot(blast_rides[slot],arcade.t),1.35 if rammed else 1.0)
 		i+=1
+	if i>0 and not game.crashed: arcade.fx.quake(game.BLAST_SHAKE)
 
 # Where a blast is now: where its barrel would be, carried on down the road past
 # the rider, so the fire and smoke slide away with the land.
@@ -437,6 +465,32 @@ func ride_blasts(t):
 	for i in blasts.size():
 		if blast_rides[i]!=null and blasts[i].visible:
 			blasts[i].position=blast_spot(blast_rides[i],t)
+
+# Smears the land by how far it has moved since the last frame: `land` is how far
+# across the camera is, and how far along.
+func blur_motion(land):
+	var clock=arcade.fx.clock
+	var dt=clock-last_clock
+	if last_clock>=0 and dt>.0001:
+		var moved=(land-last_land)/dt
+		# A jump, as when a round restarts, isn't motion.
+		if moved.length()>60.0: moved=Vector2.ZERO
+		motion=motion.lerp(Vector3(-moved.x,0,moved.y),1.0-exp(-dt*18.0))
+	last_land=land
+	last_clock=clock
+	var hero=stage.hero
+	var at=hero.global_position
+	blur.set_shader_parameter("motion",motion*shutter if Settings.values.motion_blur else Vector3.ZERO)
+	blur.set_shader_parameter("rider",at)
+	var camera=stage.camera
+	var frame=camera.get_viewport().get_visible_rect().size
+	var box=Rect2(camera.unproject_position(at)/frame,Vector2.ZERO)
+	for x in [-.95,.95]:
+		for y in [0.0,3.4]:
+			for z in [-1.75,1.75]:
+				var corner=at+Vector3(x,y,z)
+				if not camera.is_position_behind(corner): box=box.expand(camera.unproject_position(corner)/frame)
+	blur.set_shader_parameter("rider_rect",Vector4(box.position.x,box.position.y,box.end.x,box.end.y))
 
 func place_rider():
 	var hero=stage.hero
@@ -457,6 +511,10 @@ func place_rider():
 	# The pool stays on the road and shrinks as the rider clears a fence.
 	var lift=1.0-.5*jump/1.75
 	contact_shadow(feet,1.1*lift,2.0*lift)
+	place_hooves(feet.y,jump<.15,game.SPEED*(arcade.pace_multiplier() if arcade.result<0 else 1.0))
+
+# What the rear hooves leave behind, carried back at the road's pace.
+func place_hooves(ground_y,down,pace):
 	var hoof_points=PackedVector2Array()
 	for i in rear_hooves.size():
 		var hoof=rear_hooves[i]
@@ -467,11 +525,14 @@ func place_rider():
 			var elemental=trail_tier>=1 and Settings.values.particles
 			hoof_trails[i].global_position=sole
 			hoof_trails[i].visible=elemental
+			# Ice stands on the road, so it keeps the road's own pace.
+			hoof_trails[i].set_drift(pace)
+			hoof_trails[i].stand_on(ground_y,down)
 			hoof_dust[i].global_position=sole
 			hoof_dust[i].emitting=not elemental and Settings.values.particles and arcade.result<0
-	# The grade's ribbon joins the element's trail from a Glance.
+	# A ribbon joins the element's trail from a Glance.
 	stage.trails.visible=trail_tier>=1 and Settings.values.particles
-	stage.trails.draw_hooves(arcade,hoof_points)
+	stage.trails.draw_hooves(arcade,hoof_points,trail_power())
 
 # Roadside trees, flowers and grass, sliding toward the rider with the land. Past
 # the crest they fall with the far slope, out of sight.
@@ -516,7 +577,7 @@ func place_opponent():
 
 # A powder barrel, swelling and easing like something about to burst, with a lit
 # fuse sputtering out of its lid.
-func powder_barrel(spot,lane,s,materials,q=0.0):
+func powder_barrel(spot,lane,s,materials,burnt=0.0):
 	var t=arcade.t
 	var throb=1.0+.09*pow(maxf(0.0,sin(t*8.0+lane*2.1)),2.0)
 	var tall=1.32*s*throb
@@ -524,16 +585,16 @@ func powder_barrel(spot,lane,s,materials,q=0.0):
 	var lean=Basis(Vector3.BACK,.38-.1*lane)*Basis(Vector3.RIGHT,.2)
 	var along=lean*Vector3.UP
 	var lid=spot+Vector3.UP*(tall-.06*s)+Vector3(.16,0,.1)*s
-	# The fuse burns down as the row nears the rider, reaching the lid just
-	# before the barrel goes up.
-	var cord=.36*s*maxf(.04,1.0-clampf((q-game.FAR_LIMIT)/(BURNT_AT-game.FAR_LIMIT),0.0,1.0))
+	# `burnt` is how much of the fuse is gone. It reaches the lid just before the
+	# barrel goes up.
+	var cord=.36*s*maxf(.04,1.0-burnt)
 	stage.place("shape-cylinder",lid+along*cord*.5,lean,Vector3(.07,cord,.07)*s,Color(FUSE),materials).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var tip=lid+along*cord
 	var flicker=.8+.12*sin(t*41.0+lane*3.0)+.08*sin(t*67.0+lane)
 	for glow in [.85*flicker,.34*(2.0-flicker)]:
 		stage.place("glow",tip,Basis.IDENTITY,Vector3.ONE*glow*s,null,materials).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-# `exploded` leaves out the barrels, gone in their blast as the row passes.
+# `exploded` leaves out the barrels, gone in their blast.
 func road_obstacle(o,q,size_factor,materials,exploded=false):
 	var row=o[1]
 	var at=game.road_point(q)
@@ -546,7 +607,7 @@ func road_obstacle(o,q,size_factor,materials,exploded=false):
 			if game.barrel_at(o,lane):
 				if exploded: continue
 				# Barrels never fade: they stay solid until their blast.
-				powder_barrel(spot,lane,s,road_full_materials,q)
+				powder_barrel(spot,lane,s,road_full_materials,clampf((q-game.FAR_LIMIT)/(BURNT_AT-game.FAR_LIMIT),0.0,1.0))
 			else:
 				stage.place(CRATE,spot+Vector3.UP*.68*s,Basis(Vector3.UP,.14),Vector3(1.36,1.36,1.36)*s,null,materials)
 			contact_shadow(spot,1.9*s,1.7*s)

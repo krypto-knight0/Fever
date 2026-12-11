@@ -1,6 +1,8 @@
 shader_type spatial;
-render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode unshaded, cull_disabled, shadows_disabled, fog_disabled;
 
+// Drawn with the solid things, so the blur shaders have it to mix in along the
+// skyline. (Turning depth_draw off would move it after them.)
 // The sky behind the outdoor minigames, drawn across the whole screen. Scenes with
 // a painted horizon use it as a backdrop. A camera that really turns looks around
 // the whole dome instead. Colors are uniforms so each scene keeps its time of day.

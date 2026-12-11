@@ -1,22 +1,28 @@
 extends "res://scripts/minigames/minigame.gd"
 
-# Drag a gem through the board to line up three or more of a color.
+# Drag a gem through the board to line up three or more of a color. Gems of the mage's
+# own element count double, in a combo too.
 const GOALS=[8,16,28]
 const LIMIT=9.0
 const FINISH_LENGTH=.83
 const REWARD="crystal"
 const FINISH_CUE="crystal"
-const GOAL="Match three gems in a row"
-const CUE="Drag a gem to line up three"
+const GOAL="Drag a gem to line up three"
+const CUE="Your own element counts double"
 const SCENE=preload("res://scripts/minigames/mage_scene.gd")
 const GEM_CELL=104
 const SWAP_CAP=8
 const FINISH_SWAP_CAP=4
+# The most that one drag can add on top by matching the mage's element.
+const BONUS_CAP=4
+const BONUS_TIME=.85
 const GEM=[Color("fb7252"),Color("459de9"),Color("32c28d"),Color("b077e7"),Color("ffc353")]
 var gems=[]
 var picked=-1
 var swapped=false
 var matched_gems=[]
+# The bonuses just won: where, how much and when, on the effects' clock.
+var bonuses=[]
 
 func prepare():
 	for i in 36:
@@ -101,6 +107,7 @@ func cascade():
 	var fx=arcade.fx
 	# A single lucky cascade cannot skip the harder finishing swaps.
 	var credit=FINISH_SWAP_CAP if arcade.normal_reached() else SWAP_CAP
+	var bonus_left=BONUS_CAP
 	for round_idx in 12:
 		var group=matches()
 		if not group:
@@ -110,21 +117,23 @@ func cascade():
 				arcade.cue.emit("step",.65)
 			break
 		combo+=1
-		var boost=false
+		var own=0
 		var centroid=Vector2.ZERO
 		if round_idx==0: matched_gems.clear()
 		for i in group:
 			if matched_gems.size()<18: matched_gems.append([gem_pos(i),gems[i]])
-			boost=boost or gems[i]==arcade.player.e
+			own+=int(gems[i]==arcade.player.e)
 			centroid+=gem_pos(i)
 			fx.burst(gem_pos(i),GEM[gems[i]],9,.83)
 			fx.wave(gem_pos(i),GEM[gems[i]],60,.22,7)
 			gems[i]=-1
 		# Continue clearing and refilling even after this drag spends its credit.
-		var points=mini(credit,group.size()+int(boost)+round_idx)
-		if points>0:
-			arcade.award(centroid/group.size(),points)
-			credit-=points
+		var points=mini(credit,group.size()+round_idx)
+		var bonus=mini(bonus_left,own)
+		credit-=points
+		bonus_left-=bonus
+		if bonus>0: celebrate(centroid/group.size(),bonus)
+		if points+bonus>0: arcade.award(centroid/group.size(),points+bonus)
 		for col in 6:
 			var stack=[]
 			var holes=0
@@ -146,6 +155,16 @@ func cascade():
 				gems[row*6+col]=stack[row]
 		if arcade.result>=0:
 			break
+
+# A match in the mage's own element.
+func celebrate(p,bonus):
+	var fx=arcade.fx
+	var color=arcade.ELEMENT[arcade.player.e]
+	bonuses.append([p,bonus,fx.clock])
+	fx.burst(p,color.lightened(.3),16,1.5)
+	fx.wave(p,color.lightened(.35),190,.42,14)
+	fx.quake(.3)
+	arcade.cue.emit("point",1.2+.12*combo)
 
 func press_at(p):
 	picked=gem_idx(p)
@@ -196,5 +215,15 @@ func draw():
 		else:
 			p.y+=arcade.fx.fall_offset(i)
 		arcade.icon(["0","1","2","star","shield"][gems[i]],p.x,p.y,.82,arcade.MILK)
+	bonuses=bonuses.filter(func(each): return arcade.fx.clock-each[2]<BONUS_TIME)
+	for each in bonuses:
+		var u=(arcade.fx.clock-each[2])/BONUS_TIME
+		var grown=1.0+.5*pow(1.0-minf(1.0,u*5.0),2)
+		var fade=1.0-smoothstep(.65,1.0,u)
+		var at=each[0]-Vector2(0,34+66*(1.0-pow(1.0-u,3)))
+		at.x=clampf(at.x,110,610)
+		arcade.draw_circle(at,48*grown,Color(arcade.INK,.9*fade))
+		arcade.draw_circle(at,43*grown,Color(arcade.ELEMENT[arcade.player.e],fade))
+		arcade.text_at("+%d"%each[1],at.x,at.y+3,roundi(46*grown),Color(arcade.MILK,fade))
 	if combo>=2:
 		arcade.text_at("×"+str(combo),360,gem_board().end.y+110,roundi(50+arcade.fx.pop*53),arcade.SUN)

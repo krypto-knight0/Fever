@@ -10,6 +10,7 @@ const GOAL="Ride past every obstacle"
 const CUE="Swipe to steer, jump or duck"
 const SCENE=preload("res://scripts/minigames/cavalier_scene.gd")
 const View=preload("res://scripts/minigames/archery_view.gd")
+const SpeedLines=preload("res://scripts/minigames/speed_lines.gd")
 const CANVAS_CENTER=Vector2(360,700)
 const ROW_START=1.85
 const ROW_INTERVAL=.84
@@ -24,7 +25,6 @@ const LENS=700.0
 const HORIZON=430.0
 const SPEED=9.0
 const LANE=2.0
-const SPEED_LINES=26
 # The road climbs to a crest, then falls steeply into a valley beyond it.
 const CREST_HEIGHT=4.0
 const FALL=.09
@@ -37,6 +37,8 @@ const ROAD_FADE_TIME=.32
 # for riding into anything.
 const LANDING_SHAKE=.45
 const BLAST_SHAKE=.75
+# Barrels passed blow up once the rider is this far clear of them.
+const BLAST_PAST=1.3
 const CRASH_SHAKE=1.0
 # The duck badge floats over the awning, which stands this high.
 const AWNING_TOP=3.35
@@ -104,11 +106,9 @@ func update(_dt,step):
 		var o=items.pop_front()
 		var obstacle=o[1]
 		var blocked=lane in obstacle if obstacle is Array else pose!=(1 if obstacle=="jump" else -1)
-		# Barrels blow up as the rider passes them, or rides into them.
 		passed_row=o
 		passed_at=fx.clock
 		crashed=blocked
-		if obstacle is Array and not blocked and has_barrel(o): fx.quake(BLAST_SHAKE)
 		if blocked:
 			arcade.sound.emit("impact")
 			fx.obstacle_hit(Vector2(360+(lane-1)*202,1030))
@@ -130,6 +130,10 @@ func advance_finish(dt):
 	lane_x=lerpf(finish_lane,1.0,smoothstep(0.0,.75,arcade.finish_progress()))
 
 # How far up the road the rider has charged, in world units, as the round ends.
+# Barrels blow up just behind the rider, or at once if ridden into.
+func blast_due():
+	return crashed or (arcade.t-passed_row[0])*SPEED>=BLAST_PAST
+
 # Barrels and crates take turns along the road. Only barrels blow up.
 static func barrel_at(row,lane):
 	return (lane+int(row[0]*10.0))%2==0
@@ -194,25 +198,7 @@ func drag_to(p):
 
 func draw_behind():
 	if not arcade.started or arcade.result>=0: return
-	# Wind rushing back past the rider along the road, the way the rider runs:
-	# each streak is a line in the world, parallel to the road, at its own height
-	# and distance to the side, clear of the lanes.
-	var strength=.85 if arcade.normal_reached() else .6
-	for i in SPEED_LINES:
-		var side=-1.0 if i%2 else 1.0
-		var x=side*(LANE*1.75+fposmod(i*.618,1.0)*2.6)
-		var y=.3+fposmod(i*.377+.2,1.0)*2.9
-		var phase=fposmod(arcade.t*(1.1+.17*(i%3))+i*.391,1)
-		# The streak's near end runs from far up the road to just behind the rider.
-		var near_z=lerpf(-22.0,3.5,phase)
-		var far_z=near_z-(1.6+3.2*phase)
-		var near=Vector3(x,y+land_height(-near_z),near_z)
-		var far=Vector3(x,y+land_height(-far_z),far_z)
-		var a=view.project(near)
-		var b=view.project(far)
-		var width=.075*view.pixels(view.depth(near))
-		var across=(a-b).normalized().orthogonal()*width
-		arcade.shape([a-across,a+across,b],Color(arcade.fx.WHITE,sin(phase*PI)*strength))
+	SpeedLines.draw(arcade,view,arcade.t,.85 if arcade.normal_reached() else .6,LANE*1.75,0.0,land_height)
 
 func draw():
 	for o in items:

@@ -48,12 +48,29 @@ var pools=[]
 var pools_used=0
 # Horizontal part of a cast shadow. Each game points it away from its sun.
 var shadow_lean=-.50
-# Shown only to warm up, not for a round.
-var warming=false
+const Bloom=preload("res://scripts/bloom.gd")
 const WARM_FRAMES=4
+# The games whose effects follow the hero's element and grade, and how long each
+# grade is held in a rehearsal. The rest rehearse once.
+const REHEARSED=[0,1,2,7,8]
+const REHEARSE_FRAMES=4
+# How long each scene takes to warm up, next to one rehearsal, so the bar fills evenly.
+# The first compiles what all the others share.
+const WARM_WEIGHTS=[9.0,3.0]
+const WARM_WEIGHT=.6
+const GentleDraw=preload("res://scripts/gentle_draw.gd")
+const LandScene=preload("res://scripts/minigames/land_scene.gd")
+var gentle=GentleDraw.new()
+# Models the games share, loaded on another thread while the loading screen moves. One
+# that's missing here only loads later, the slow way.
+const MODELS=LandScene.HILLS+LandScene.MOUNTAINS+LandScene.ROCKS+LandScene.MAP_TREES+["medieval/cloud_big","medieval/cloud_small","medieval/barrel","medieval/crate_A_big","flowers","mushrooms"]
+# Everything the warm-up drew with. A shader is dropped with the last material that
+# uses it, and would have to compile again in the middle of a round.
+var kept={}
 
 func _ready():
 	white_flash.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	preload("res://scripts/bloom.gd").shine(white_flash,1.7)
 	position=Vector3(100,0,0)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=14
@@ -79,13 +96,18 @@ func _ready():
 		scenes.append(game_scene)
 	hide()
 
-# Plants every game's land and draws each scene once, out of sight, so the shaders
-# are compiled before the first round instead of stalling it. `view` is the
-# SubViewport the stage renders in. A round that starts meanwhile takes over.
-func warm_up(view,arcade):
-	var update=view.render_target_update_mode
+# Plants every game's land and draws each scene once, then rehearses rounds, so
+# the shaders are compiled before the first round instead of stalling it. `view` is
+# the SubViewport the stage renders in. The loading screen covers all of it.
+func warm_up(view,arcade,progress):
+	var rehearsals=[]
+	for k in scenes.size():
+		for element in (3 if k in REHEARSED else 1): rehearsals.append([k,element])
+	var weight=func(i): return WARM_WEIGHTS[i] if i<WARM_WEIGHTS.size() else WARM_WEIGHT
+	var steps=float(rehearsals.size())
+	for i in scenes.size(): steps+=weight.call(i)
+	var done=0.0
 	view.render_target_update_mode=SubViewport.UPDATE_ALWAYS
-	warming=true
 	show()
 	light_source.shadow_enabled=Settings.values.shadows
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE
@@ -94,25 +116,82 @@ func warm_up(view,arcade):
 	camera.far=2400
 	camera.transform=Transform3D(Basis.IDENTITY,Vector3(0,3,6))
 	camera.make_current()
+	await load_models()
 	for each in scenes:
-		if arcade.visible or not warming: return
 		each.warm()
 		for other_scene in scenes: other_scene.visible=other_scene==each
 		# A few frames, so particles have spawned and every effect has drawn.
 		for i in WARM_FRAMES:
-			await RenderingServer.frame_post_draw
-			if arcade.visible or not warming: break
+			# With bloom one way, and then the other.
+			Bloom.turn(i<WARM_FRAMES/2)
+			# Nearly all the work is in the first frame each way.
+			var half=0.0 if i<WARM_FRAMES/2 else .5
+			var part=weight.call(scenes.find(each))
+			var from=done
+			await gentle.draw(self,func(share): if progress.is_valid(): progress.call((from+part*(half+share*.5))/steps))
 		each.cool()
-	if arcade.visible or not warming: return
-	warming=false
+		done+=weight.call(scenes.find(each))
+		if progress.is_valid(): progress.call(done/steps)
+	for each in rehearsals:
+		await rehearse(arcade,each[0],each[1])
+		done+=1
+		if progress.is_valid(): progress.call(done/steps)
+	Bloom.turn(false)
+	arcade.end_rehearsal()
+	leave()
 	for each in scenes: each.hide()
-	hide()
-	view.render_target_update_mode=update
+	view.render_target_update_mode=SubViewport.UPDATE_DISABLED
+
+# Plays a moment of a real round out of sight, with its own camera, light, actors
+# and effects, up through the grades. A shader compiles again for each mix of
+# lights on it, so an effect drawn by itself isn't enough: the first glow near the
+# hero would still stall everything it lights.
+func rehearse(arcade,k,element):
+	arcade.set_rehearsal(k,element)
+	enter(arcade)
+	if scene.has_partner: other.show()
+	for tier in [0,1,3]:
+		arcade.active.rehearse(tier)
+		for i in REHEARSE_FRAMES:
+			arcade.t+=1.0/60
+			arcade.fx.tick(1.0/60)
+			# Being hit turns the hero white for a moment.
+			arcade.fx.hit_flash=.1 if i in [REHEARSE_FRAMES/2-1,REHEARSE_FRAMES/2] else 0.0
+			Bloom.turn(i<REHEARSE_FRAMES/2)
+			render_game(arcade)
+			if tier==3 and i%(REHEARSE_FRAMES/2)==0: scene.show_off()
+			await gentle.draw(self)
+	# And the end of the round.
+	arcade.result=3
+	arcade.active.on_stop()
+	scene.conclude()
+	for i in 4:
+		Bloom.turn(i<2)
+		arcade.finish_time=arcade.active.FINISH_LENGTH*(.3+.4*(i%2))
+		render_game(arcade)
+		await gentle.draw(self)
+	for node in [scene,hero,other,trails]:
+		if is_instance_valid(node): keep_looks(node)
+
+func keep_looks(node):
+	for each in [node]+node.find_children("*","GeometryInstance3D",true,false):
+		if not each is GeometryInstance3D: continue
+		for look in GentleDraw.looks_of(each): kept[look]=true
+
+# Waits for the shared models to load in the background, then readies their meshes one
+# a frame.
+func load_models():
+	var paths=MODELS.map(func(id): return Kit.path_of(id))
+	for path in paths: ResourceLoader.load_threaded_request(path)
+	while paths.any(func(path): return ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS): await get_tree().process_frame
+	# Held until each mesh has been taken from its scene.
+	var loaded=paths.map(func(path): return ResourceLoader.load_threaded_get(path))
+	for i in MODELS.size():
+		if loaded[i]: kit.geometry(MODELS[i])
+		await get_tree().process_frame
 
 func enter(arcade):
-	if not visible or warming:
-		warming=false
-		for each in scenes: each.cool()
+	if not visible:
 		previous=arcade.get_viewport().get_camera_3d()
 		if not arcade.entering: suspend_world()
 	clear_cast()

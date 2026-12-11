@@ -13,12 +13,21 @@ const MOUNTAINS=["medieval/mountain_A_grass","medieval/mountain_B_grass","mediev
 const TREES=["medieval/tree_single_A","medieval/tree_single_B"]
 const TILE="medieval/square_grass"
 const ElementTrail=preload("res://scripts/element_trail.gd")
-# Where the trail leaves the flier, in pixels behind and below its pose point:
-# between the wings, a little behind the body so the body hides its head.
-const TRAIL_BACK=Vector2(8,22)
+# The trail leaves from between the wings (ElementTrail.ON_BACK), a few pixels behind
+# and a little further away than the body, so the body hides its head. It only ever
+# grows back from here, so no grade shows ahead of the flier.
+const TRAIL_BACK=8.0
 const TRAIL_BEHIND=30.0
+# How far below its middle a flier's feet are.
+const FEET=62.0
 # The flier's element trails behind it once the grade reaches a Glance.
 var trail
+# Each flap bursts in the flier's element under its feet. They overlap, so a few take
+# turns.
+const FlapBurst=preload("res://scripts/flap_burst.gd")
+const BURSTS=3
+var bursts=[]
+var next_burst=0
 # A tile is twice as wide as it is tall. Stacks reach this far down the canvas,
 # past the bottom of the view.
 const TILE_DEPTH=1500.0
@@ -267,26 +276,54 @@ func actors_ready():
 	stage.hero.move()
 	trail=ElementTrail.new()
 	trail.element=arcade.player.e
+	trail.flying=true
 	# It flies toward the right of the screen, along the camera's +x.
 	trail.heading=stage.camera.basis
 	trail.size=.75
 	add_child(trail)
+	for i in BURSTS:
+		var each=FlapBurst.new()
+		each.element=arcade.player.e
+		each.basis=stage.camera.basis
+		add_child(each)
+		bursts.append(each)
 	grade_changed(arcade.current_grade(),arcade.RESULT_COLORS[arcade.current_grade()])
 
 func leave():
 	super()
 	if trail: trail.queue_free()
 	trail=null
+	for each in bursts: each.queue_free()
+	bursts.clear()
 
-func grade_changed(tier,tint):
+func grade_changed(tier,_tint):
 	if not trail: return
-	trail.set_grade(tier,tint)
+	trail.set_grade(tier)
 	# The course scrolls by as fast as the flier's wake, in world units.
 	trail.set_drift((462+58*tier)*.01)
 	trail.visible=tier>=1 and Settings.values.particles
 
+# A volley on its way, with its trails, and a gate lit by the flier's own.
+func show_off():
+	game.items[0][0]=game.FLIER_X+60.0
+	game.items[1][0]=game.VOLLEY_START-120.0
+	burst_below()
+
 func flapped():
 	stage.hero.play("Jump_Start",.23)
+	burst_below()
+
+func burst_below():
+	if bursts.is_empty() or not Settings.values.particles: return
+	for each in bursts: each.let_go()
+	var each=bursts[next_burst%bursts.size()]
+	next_burst+=1
+	each.position=feet()
+	each.go()
+
+func feet():
+	var pos=game.flier_position()
+	return stage.camera.basis*Vector3(pos.x-12-360,700-pos.y-FEET,game.FLIGHT_PLANE-TRAIL_BEHIND)*.01
 
 func conclude():
 	stage.other.show()
@@ -363,7 +400,8 @@ func render():
 	var dive=arcade.finish_progress()
 	var bank=lerpf(clampf(-game.vy*.00065,-.45,.37),-.92,smoothstep(.06,.75,dive))
 	stage.pose_at(hero,pos.x,pos.y+64,game.FLIGHT_PLANE,.60+.12*dive,1.91-.95*dive,bank)
-	if trail: trail.global_position=stage.to_global(camera.basis*Vector3(pos.x-TRAIL_BACK.x-360,700-pos.y-TRAIL_BACK.y,game.FLIGHT_PLANE-TRAIL_BEHIND)*.01)
+	if trail: trail.global_position=stage.to_global(camera.basis*Vector3(pos.x-TRAIL_BACK-360,700-pos.y-64+hero.scale.y*trail.ON_BACK*100,game.FLIGHT_PLANE-TRAIL_BEHIND)*.01)
+	for each in bursts: each.hold(feet())
 	if arcade.result>=0:
 		var x=lerpf(915,547,smoothstep(0.0,.65,dive))
 		# The enemy waits on a stack of tiles of its own.

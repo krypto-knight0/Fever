@@ -4,6 +4,7 @@ extends "res://scripts/minigames/outdoor_scene.gd"
 # everything here has a world position, so it skips the camera-relative sky.
 const StageGrass=preload("res://scripts/stage_grass.gd")
 const Game=preload("res://scripts/minigames/spiral_dive.gd")
+const ElementTrail=preload("res://scripts/element_trail.gd")
 const Settings=preload("res://scripts/settings.gd")
 const DiveLand=preload("res://scripts/minigames/dive_land.gd")
 const MOUNTAINS=["medieval/mountain_A_grass","medieval/mountain_B_grass","medieval/mountain_C_grass"]
@@ -27,8 +28,13 @@ const VISIBLE_RINGS=4
 const GRASS_HEIGHT=30.0
 const RING_NEXT=Color("ffcf59")
 const RING_LATER=Color("eafcff")
-const RING_PASSED=Color("7dffcf")
+const RING_PASSED=Color("45f28c")
 const RING_MISSED=Color("ff655e")
+# How hard each burns with bloom on (dive_ring.gdshader).
+const BURN_NEXT=.28
+const BURN_LATER=.12
+const BURN_PASSED=.8
+const BURN_MISSED=1.3
 # The glow reaches this far past the ring, as a share of its radius.
 const GLOW_REACH=1.32
 # How fast the rings turn, clockwise as the flier sees them, in radians a second.
@@ -47,6 +53,14 @@ var ground=MeshInstance3D.new()
 var planted=false
 var batches={}
 var previous_near=.05
+# The element behind the flier, as in the first game. Here the flier really does move
+# through the world, with the camera close behind, so the trail is carried along and
+# falls back only this fast, in world units a second.
+const TRAIL_PACE=6.5
+const TRAIL_SIZE=.62
+const TRAIL_BEHIND=.32
+const HERO_LOW=.6
+var trail
 
 func _init():
 	# Seen from high up, the sky stays a deep blue down to a thin haze on the land.
@@ -341,8 +355,28 @@ func enter():
 func actors_ready():
 	stage.hero_meshes=stage.hero.find_children("*","MeshInstance3D",true,false)
 	stage.hero.move()
+	trail=ElementTrail.new()
+	trail.element=arcade.player.e
+	trail.flying=true
+	trail.carried=true
+	trail.size=TRAIL_SIZE
+	trail.heading=heading_of(game.flier_pose()[1])
+	add_child(trail)
+	grade_changed(arcade.current_grade(),Color.WHITE)
+
+# As its +x, the way the flier goes.
+func heading_of(forward):
+	var side=forward.cross(Vector3.UP).normalized()
+	return Basis(forward,side.cross(forward),side)
+
+func grade_changed(tier,_tint):
+	if not trail: return
+	trail.set_grade(tier)
+	trail.visible=tier>=1 and Settings.values.particles
 
 func leave():
+	if trail: trail.queue_free()
+	trail=null
 	if stage: stage.camera.near=previous_near
 
 func reward():
@@ -386,8 +420,12 @@ func place_flier(pose):
 	basis=basis.rotated(forward,game.drift.x*.055)
 	basis=basis.rotated(right,game.drift.y*.03)
 	var hero=stage.hero
-	hero.transform=Transform3D(basis.scaled(Vector3.ONE*HERO_SIZE),pose[0]-up*.6)
+	hero.transform=Transform3D(basis.scaled(Vector3.ONE*HERO_SIZE),pose[0]-up*HERO_LOW)
 	if not hero.player.is_playing(): hero.play("Jump_Idle")
+	if trail:
+		trail.global_position=stage.to_global(pose[0]-forward*TRAIL_BEHIND+up*(HERO_SIZE*trail.ON_BACK-HERO_LOW))
+		trail.turn(heading_of(forward))
+		trail.set_drift(TRAIL_PACE-(game.SPEED*arcade.pace_multiplier() if arcade.result<0 else 0.0))
 
 func place_target(pose):
 	var other=stage.other
@@ -411,12 +449,14 @@ func place_rings():
 		var frame=game.path_frame(ring.distance)
 		var radius=game.ring_radius(ring)
 		var color=RING_NEXT if ahead==0 else RING_LATER
+		var burn=BURN_NEXT if ahead==0 else BURN_LATER
 		var alpha=1.0 if ahead==0 else .86-.2*ahead
 		# The next ring breathes, so the eye finds it.
 		var flare=.35+.35*sin(arcade.fx.clock*7.0) if ahead==0 else 0.0
 		if fading:
 			var left=1.0-age/RING_FADE
 			color=RING_PASSED if ring.state==game.PASSED else RING_MISSED
+			burn=BURN_PASSED if ring.state==game.PASSED else BURN_MISSED
 			alpha=left
 			flare=1.0
 			if ring.state==game.PASSED: radius*=1.0+.5*(1.0-left)
@@ -428,6 +468,7 @@ func place_rings():
 		var light=glow.material_override
 		light.set_shader_parameter("tint",Color(color,alpha*(1.0 if ahead==0 else .55)))
 		light.set_shader_parameter("spin",spin)
+		for look in [band,light]: look.set_shader_parameter("burn",burn)
 		light.set_shader_parameter("flare",flare)
 		var at=game.world_point(ring.distance,ring.offset)
 		# A torus lies around its Y axis, which here runs along the path.

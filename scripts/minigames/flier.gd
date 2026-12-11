@@ -23,6 +23,8 @@ const VOLLEY_START=FLIER_X+211.0
 const VOLLEY_READY=FLIER_X+60.0
 const FAN_ORIGIN=Vector2(720,726)
 const VOLLEY_RATE=2.85
+# How high the arrows arc over the straight way, in pixels.
+const VOLLEY_ARC=80.0
 var y=640.0
 var vy=0.0
 var flight_scroll=0.0
@@ -119,19 +121,19 @@ func flier_position():
 func volley_x(tree_x):
 	return FLIER_X+(tree_x-FLIER_X)*VOLLEY_RATE
 
+# Real arrows: they fan out from one spot as they climb, tip over, and come down across
+# the gate, reaching `goal_y` just as they meet the flier. Then they fall on past.
 func volley_position(tree_x,goal_y,spread=0.0):
-	if tree_x<=VOLLEY_READY:
-		return Vector2(volley_x(tree_x),goal_y)
-	var u=clampf((VOLLEY_START-tree_x)/(VOLLEY_START-VOLLEY_READY),0,1)
-	var end=Vector2(volley_x(VOLLEY_READY),goal_y)
-	var rise=lerpf(FAN_ORIGIN.y,goal_y,.74)-48
-	return FAN_ORIGIN.bezier_interpolate(Vector2(479+225*spread,rise),end+Vector2(126+65*spread,0),end,u)
+	var u=maxf(0.0,(VOLLEY_START-tree_x)/(VOLLEY_START-FLIER_X))
+	var x=lerpf(FAN_ORIGIN.x,FLIER_X,u) if u<1 else volley_x(tree_x)
+	var climb=1.0-pow(1.0-minf(u,1.0),3)
+	var arc=VOLLEY_ARC*(1.0+.2*spread)*4.0*u*(1.0-u)
+	return Vector2(x,lerpf(FAN_ORIGIN.y,goal_y,climb)-arc)
 
 func flap():
 	vy=-FLAP_SPEED
 	arcade.fx.action=.18
 	if scene: scene.flapped()
-	arcade.fx.burst(Vector2(120,y+33),arcade.MILK,6,.48,"shard",Vector2(-188,86))
 	arcade.cue.emit("wing",.98+.009*arcade.score)
 
 func press_at(_p):

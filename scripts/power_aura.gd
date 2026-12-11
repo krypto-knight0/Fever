@@ -55,7 +55,7 @@ static func mote():
 	m.billboard_keep_scale=true
 	m.vertex_color_use_as_albedo=true
 	m.albedo_texture=glow
-	mote_material=m
+	mote_material=preload("res://scripts/bloom.gd").shine(m,1.8)
 	return m
 
 # Clear, pale ice that catches the light.

@@ -19,17 +19,7 @@ func geometry(id):
 	if id=="glow":
 		meshes[id]=glow_mesh()
 		return meshes[id]
-	var source="tower-defense"
-	if id in ["tree","tree-pine","flowers","grass","mushrooms","stones","crate-strong","block-grass","block-grass-large-tall","block-grass-overhang-large-tall","jewel","heart","star","saw","fence-straight","rocks","trap-spikes","trap-spikes-large","spike-block-wide"]:
-		source="platformer"
-	elif id.begins_with("shape-") or id=="column-rounded":
-		source="prototype"
-	var path="res://art/%s/%s.glb"%[source,id]
-	if id.begins_with("medieval/") or id.begins_with("nature/"):
-		path="res://art/%s.gltf"%id
-	if id in ["arrow_bow","bow_withString","spellbook_open","shield_badge","Skeleton_Shield_Small_A"]:
-		path="res://art/kay/"+id+".gltf"
-	var scene=load(path).instantiate()
+	var scene=load(path_of(id)).instantiate()
 	var part=scene if scene is MeshInstance3D else scene.find_children("*","MeshInstance3D",true,false)[0]
 	var mesh=part.mesh
 	for i in mesh.get_surface_count():
@@ -41,6 +31,20 @@ func geometry(id):
 	meshes[id]=mesh
 	scene.free()
 	return mesh
+
+# The file a model comes from.
+static func path_of(id):
+	var source="tower-defense"
+	if id in ["tree","tree-pine","flowers","grass","mushrooms","stones","crate-strong","block-grass","block-grass-large-tall","block-grass-overhang-large-tall","jewel","heart","star","saw","fence-straight","rocks","trap-spikes","trap-spikes-large","spike-block-wide"]:
+		source="platformer"
+	elif id.begins_with("shape-") or id=="column-rounded":
+		source="prototype"
+	var path="res://art/%s/%s.glb"%[source,id]
+	if id.begins_with("medieval/") or id.begins_with("nature/"):
+		path="res://art/%s.gltf"%id
+	if id in ["arrow_bow","bow_withString","spellbook_open","shield_badge","Skeleton_Shield_Small_A"]:
+		path="res://art/kay/"+id+".gltf"
+	return path
 
 # A soft spark of light: a camera-facing quad, glowing warm and adding to what's
 # behind it, like a lit fuse.
@@ -63,6 +67,7 @@ func glow_mesh():
 	m.billboard_mode=BaseMaterial3D.BILLBOARD_ENABLED
 	m.billboard_keep_scale=true
 	m.albedo_texture=texture
+	preload("res://scripts/bloom.gd").shine(m,2.0)
 	var quad=QuadMesh.new()
 	quad.size=Vector2.ONE
 	quad.material=m
@@ -225,5 +230,6 @@ func ambience(cam,sky):
 	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color=Color("e0eeff")
 	env.ambient_light_energy=.40
+	preload("res://scripts/bloom.gd").watch(env)
 	cam.environment=env
 	return env

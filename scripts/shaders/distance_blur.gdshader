@@ -16,7 +16,8 @@ void vertex() {
 void fragment() {
 	float depth = texture(scene_depth, SCREEN_UV).x;
 	vec4 view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-	float away = smoothstep(near_distance, far_distance, -view.z / view.w);
+	// The sky itself, at no depth, stays crisp.
+	float away = depth > 0.0 ? smoothstep(near_distance, far_distance, -view.z / view.w) : 0.0;
 	vec3 color = texture(scene_color, SCREEN_UV).rgb;
 	if (away > .01) {
 		vec2 step_size = vec2(VIEWPORT_SIZE.y / VIEWPORT_SIZE.x, 1.0) * reach * away;

@@ -21,6 +21,7 @@ static func game_mode():
 static func cycle_game_mode():
 	Registry.cycle_mode()
 
+const GameLog=preload("res://scripts/game_log.gd")
 const Stage=preload("res://scripts/arcade_stage.gd")
 const HUD_BOTTOM=148.0
 const BLEND_TIME=.24
@@ -28,8 +29,11 @@ const ENTRY_TIME=.40
 const GOLD=Color("ffce57")
 const Settings=preload("res://scripts/settings.gd")
 const BRIEF_FADE=.18
+const BRIEF_BUTTON=Rect2(190,698,340,80)
 var briefing=false
 var brief_time=0.0
+# Whether the press under way is the one that closed the briefing.
+var brief_press=false
 var active
 var stage
 var gauge=preload("res://scripts/result_gauge.gd").new()
@@ -82,9 +86,15 @@ func _ready():
 		scene_image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 		scene_image.size=Vector2(720,1400)
 		scene_image.texture=scene_view.get_texture()
+		preload("res://scripts/bloom.gd").watch_view(scene_view)
 		scene_image.material=ShaderMaterial.new()
 		scene_image.material.shader=preload("res://scripts/shaders/battle_return.gdshader")
 		add_child(scene_image)
+		# Over the 3D picture, but under everything drawn on it.
+		var glow_layer=preload("res://scripts/glow_layer.gd").new()
+		glow_layer.show_behind_parent=true
+		glow_layer.source=draw_glow
+		add_child(glow_layer)
 		flourish=preload("res://scripts/finish_fx.gd").new()
 		add_child(flourish)
 		visibility_changed.connect(func():
@@ -92,9 +102,39 @@ func _ready():
 				scene_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
 				stage.leave())
 
-# Readies every minigame's scene ahead of time. See ArcadeStage.warm_up().
-func warm_up():
-	if stage and not visible: stage.warm_up(scene_view,self)
+# Readies every minigame's scene ahead of time, behind the loading screen. See
+# ArcadeStage.warm_up(). `progress` is told the share that's done.
+func warm_up(progress=Callable()):
+	if stage: await stage.warm_up(scene_view,self,progress)
+
+# A stand-in round for the stage's warm-up. It never shows or plays a sound, and a
+# real start() replaces all of it.
+func set_rehearsal(game_k,element):
+	var rules=preload("res://scripts/battle.gd").new()
+	k=game_k
+	player=rules.make_unit(Registry.class_of(k),element,Vector2i.ZERO,false)
+	victim=rules.make_unit(0,2,Vector2i.UP,true)
+	entering=true
+	result=-1
+	finish_time=0
+	score=0
+	t=0
+	fx.reset()
+	active=GAMES[k].new()
+	active.arcade=self
+	active.scene=stage.scenes[k]
+	active.prepare()
+
+func end_rehearsal():
+	entering=false
+	score=0
+	t=0
+	result=-1
+	finish_time=0
+	fx.reset()
+	active=null
+	player=null
+	victim=null
 
 func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	if return_tween and return_tween.is_valid(): return_tween.kill()
@@ -125,11 +165,12 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	active.arcade=self
 	if stage: active.scene=stage.scenes[k]
 	active.prepare()
+	GameLog.pulse("Round of "+round_name()+(", practice" if practice else ""))
 	show()
 	if stage:
 		var width=clampi(roundi(720*get_viewport_transform().get_scale().x),360,720)
 		scene_view.size=Vector2i(width,roundi(width*1400.0/720.0))
-		scene_view.msaa_3d=Settings.msaa()
+		Settings.smooth_edges(scene_view,preload("res://scripts/bloom.gd").on())
 		scene_view.render_target_update_mode=SubViewport.UPDATE_ALWAYS
 		scene_image.material.set_shader_parameter("entering",entering)
 		scene_image.material.set_shader_parameter("progress",0.0)
@@ -139,6 +180,10 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	update_gauge()
 	if not practice and not entering and not briefing: begin_round()
 	queue_redraw()
+
+# What's being played, for the log.
+func round_name():
+	return active.get_script().resource_path.get_file().get_basename()+", element "+str(player.e)
 
 func restart_practice():
 	start(player,victim,true,false,k)
@@ -200,6 +245,7 @@ func stop(g=-1):
 	if result!=-1:
 		return
 	result=grade() if g<0 else g
+	GameLog.note("Ended "+round_name()+" at "+str(snappedf(t,.1))+" s, score "+str(score)+", "+RESULT_NAMES[result])
 	if stage: active.scene.conclude()
 	pause_time=active.finish_pause()
 	active.on_stop()
@@ -267,11 +313,13 @@ func end_briefing():
 	sound.emit("select")
 	queue_redraw()
 
-# The tap that ends a briefing only starts the round. It isn't a move in the game.
+# The tap that ends a briefing only starts the round. It isn't a move in the game,
+# unless the game takes it as one. Returns whether it did.
 func brief_input(event):
-	if entering: return
-	if (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT):
-		end_briefing()
+	if entering: return false
+	if not (event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT): return false
+	end_briefing()
+	return not BRIEF_BUTTON.grow(12).has_point(event.position) and active.plays_through_briefing(event.position)
 
 func begin_round():
 	briefing=false
@@ -309,17 +357,18 @@ func practice_controls(event):
 
 func _input(event):
 	if not visible or not player: return
-	if event is InputEventMouse: event=make_input_local(event)
+	if event is InputEventMouse or event is InputEventScreenTouch or event is InputEventScreenDrag: event=make_input_local(event)
 	if practice and practice_controls(event): return
 	if result>=0:
 		return
-	if briefing:
-		brief_input(event)
-		return
+	var closing=briefing
+	if briefing and not brief_input(event): return
+	if active.tracks_touches() and touch_input(event): return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if active.ignores_press(): return
 			begin_round()
+			brief_press=closing
 			swiped=false
 			down=true
 			pointer=event.position
@@ -331,6 +380,21 @@ func _input(event):
 	elif event is InputEventMouseMotion and down:
 		active.drag_to(event.position)
 		pointer=event.position
+
+# Every finger, for a game that tracks them. The first one also arrives as a mouse, which
+# then only starts the round.
+func touch_input(event):
+	if event is InputEventScreenTouch:
+		if event.pressed: active.touch_down(event.index,event.position)
+		else: active.touch_up(event.index,event.position)
+		return true
+	if event is InputEventScreenDrag:
+		active.touch_move(event.index,event.position)
+		return true
+	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION:
+		if event is InputEventMouseButton and event.pressed: begin_round()
+		return true
+	return false
 
 func _process(dt):
 	if not visible or not player or returning:
@@ -384,9 +448,16 @@ func draw_briefing():
 	box(40,top,640,270,fade.call(NAVY),36)
 	text_at(active.GOAL,360,top+56,33,fade.call(MILK))
 	text_at(cue_text(),360,top+112,27,fade.call(ICE))
-	var pill=top+158
-	box(190,pill,340,80,fade.call(MINT.lerp(MILK,.14+.14*sin(brief_time*4))),26)
+	var pill=top+BRIEF_BUTTON.position.y-540
+	box(BRIEF_BUTTON.position.x,pill,BRIEF_BUTTON.size.x,BRIEF_BUTTON.size.y,fade.call(MINT.lerp(MILK,.14+.14*sin(brief_time*4))),26)
 	text_at("Tap to start",360,pill+40,28,fade.call(INK))
+	active.draw_over_briefing()
+
+func draw_glow(layer):
+	if not visible or not player or not active: return
+	active.apply_camera(layer)
+	fx.glow(layer)
+	if result<0: active.draw_glow(layer)
 
 func _draw():
 	if not visible or not player or not active:
@@ -408,8 +479,7 @@ func _draw():
 		avatar(player.k,player.e,77,73,.95)
 
 	box(156,36,508,12,Color("d8e4dd"),6)
-	var pushing=normal_reached() and flawless and result<0
-	box(156,36,508*maxf(0,1-t/active.time_limit()),12,GOLD if pushing else MINT,6)
+	box(156,36,508*active.timer_share(),12,active.timer_color(),6)
 	box(156,54,508,78,NAVY,22)
 	active.draw_score()
 	var tier=current_grade()
