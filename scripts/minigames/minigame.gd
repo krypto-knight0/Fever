@@ -18,10 +18,18 @@ extends RefCounted
 #   GOAL           What to do, shown on the briefing before a round.
 #   CUE            How to do it, by touch or mouse.
 #   SCENE          The MinigameScene script that presents this game.
+#
+# Endless Practice (arcade.endless) plays on past a Crit, and only a failure ends it.
+# Each game decides what a failure is, makes more of itself to play, and keeps getting
+# harder. A game played in timed levels says so with levels(): a level is cleared by
+# scoring level_need() more before the clock runs out, which restarts it.
 var arcade
 var scene
 var items=[]
 var combo=0
+var level=0
+# The score when this level began.
+var level_floor=0
 
 # --- Round -------------------------------------------------------------------
 
@@ -36,14 +44,51 @@ func update(_dt,_step):
 func pace():
 	return 1.0
 
-# The game's speed tier follows the same thresholds as its grades.
+# The game's speed tier follows the same thresholds as its grades. An endless run keeps
+# speeding up past a Crit, to a limit.
 func tiered_pace(base=1.0):
-	if arcade.score>=arcade.goals()[1]: return base*1.6
+	if arcade.score>=arcade.goals()[1]: return base*1.6*minf(1.0+.1*beyond(),1.4)
 	if arcade.score>=arcade.goals()[0]: return base*1.3
 	return base
 
 func time_limit():
-	return self.LIMIT
+	return INF if arcade.endless and not levels() else self.LIMIT
+
+# --- Endless Practice --------------------------------------------------------
+
+func endless():
+	return arcade.endless
+
+# How far an endless run has gone past a Crit, in Crits: 0 up to one, 1 at twice its
+# score. Always 0 outside endless play.
+func beyond():
+	if not arcade.endless: return 0.0
+	return maxf(0.0,float(arcade.score)/self.GOALS.back()-1.0)
+
+# Whether endless play comes in timed levels.
+func levels():
+	return false
+
+# How much more scores the next level.
+func level_need():
+	return self.GOALS.back()
+
+func level_score():
+	return arcade.score-level_floor
+
+# Called by Arcade after each award in endless play.
+func check_level():
+	if not levels() or level_score()<level_need(): return
+	level+=1
+	level_floor=arcade.score
+	arcade.t=0
+	arcade.fx.ding()
+	arcade.cue.emit("point",1.5)
+	on_level_up()
+
+# A level was cleared, and its clock has started over. Set up the next, harder one.
+func on_level_up():
+	pass
 
 # Whether the round's clock runs yet.
 func clock_running():
@@ -85,15 +130,23 @@ func music_tempo():
 
 # --- Grades ------------------------------------------------------------------
 
-# The tier the gauge shows while the round is running.
+# The tier the gauge shows while the round is running. In timed levels, it is this
+# level's progress, scaled to its need.
 func live_grade():
-	return arcade.grade()
+	if not (arcade.endless and levels() and level>0): return arcade.grade()
+	var g=0
+	for goal in level_goals(): if level_score()>=goal: g+=1
+	return g
+
+func level_goals():
+	return arcade.goals().map(func(goal): return ceili(goal*float(level_need())/arcade.goals().back()))
 
 func tier_progress(tier):
-	if tier==3 or (tier==2 and not arcade.flawless): return 0.0
-	var goals=arcade.goals()
+	if tier==3 or (tier==2 and not arcade.flawless and not arcade.endless): return 0.0
+	var leveled=arcade.endless and levels() and level>0
+	var goals=level_goals() if leveled else arcade.goals()
 	var lower=0 if tier==0 else goals[tier-1]
-	return inverse_lerp(lower,goals[tier],arcade.score)
+	return inverse_lerp(lower,goals[tier],level_score() if leveled else arcade.score)
 
 # The gauge's color for a tier, when a game holds back its top color.
 func gauge_tier(tier):
@@ -197,6 +250,11 @@ func draw_glow(_layer):
 # The readout at the left of the HUD's dark panel.
 func draw_score():
 	arcade.text_at(arcade.score,198,92,40,arcade.MILK)
+	draw_level_tag()
+
+# In timed levels, which one this is, small under the score.
+func draw_level_tag(x=198):
+	if arcade.endless and levels(): arcade.text_at("Lv "+str(level+1),x,122,18,arcade.ICE)
 
 func result_icon(tier):
-	return ["miss","shield","sword","star"][tier]
+	return ["miss","shield","sword","skull"][tier]

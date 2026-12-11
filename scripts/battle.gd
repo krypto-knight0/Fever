@@ -11,7 +11,7 @@ const FORTRESS = 5
 const FORTRESS_HEAL = 10
 const TERRAIN = ["Grass","Forest","Mountain","Water","Bridge","Fortress"]
 const COVER_PERCENT = [0,20,30,0,0,30]
-const MOVE = [2,3,3,2,2,2]
+const MOVE = [2,3,3,1,2,2]
 const MIN = [1,1,1,2,1,1]
 const MAX = [1,1,1,3,2,2]
 const STATS = [[28,13,3,8,5,6],[26,14,3,7,4,5],[24,12,4,7,5,8],[22,13,3,4,5,7],[21,4,15,3,8,6],[23,4,13,5,8,8]]
@@ -43,15 +43,32 @@ func at(p):
 func dist(p,q):
 	return absi(p.x-q.x)+absi(p.y-q.y)
 
+# Archers and Healers are always Colorless. Every other class, Mages included, takes
+# Fire, Water or Thunder.
+const COLORLESS_CLASSES=[3,5]
+
+static func elements_of(k):
+	return [COLORLESS] if k in COLORLESS_CLASSES else [0,1,2]
+
 func element_count(k):
-	return ELEMENTS.size() if k in [3,4,5] else COLORLESS
+	return elements_of(k).size()
+
+# The element a class can have that's nearest this one: itself if allowed.
+static func fit_element(k,e):
+	var options=elements_of(k)
+	return e if e in options else options[posmod(e,options.size())]
+
+# The next element this class can take after `e`, for the Squad menu.
+static func next_element(k,e):
+	var options=elements_of(k)
+	return options[(options.find(fit_element(k,e))+1)%options.size()]
 
 func make_unit(k,e,p,enemy):
-	return { "k":k, "e":posmod(e,element_count(k)), "p":p, "foe":enemy, "hp":STATS[k][0], "s":STATS[k].duplicate(), "spent":false }
+	return { "k":k, "e":fit_element(k,e), "p":p, "foe":enemy, "hp":STATS[k][0], "s":STATS[k].duplicate(), "spent":false }
 
-# Which element each enemy has, the nearest one first. The nearest goes round Fire, Water
-# and Thunder from map to map, starting from `turn`. The others mix the rest, so a squad
-# always has all three, and now and then a class that can be is Colorless.
+# Which element each enemy has, the nearest one first. The elements go round Fire, Water
+# and Thunder from map to map, starting from `turn`, and the others mix the rest, so a
+# squad has all three where it can. Archers and Healers are Colorless and skip their turn.
 func enemy_elements(board_seed,classes,turn):
 	var mix=RandomNumberGenerator.new()
 	mix.seed=hash([board_seed,turn])
@@ -62,9 +79,10 @@ func enemy_elements(board_seed,classes,turn):
 		var kept=rest[i]
 		rest[i]=rest[j]
 		rest[j]=kept
-	var picked=[nearest]+rest
-	for i in range(1,4):
-		if element_count(classes[i])>COLORLESS and mix.randf()<.25: picked[i]=COLORLESS
+	var colors=[nearest]+rest
+	var picked=[]
+	for k in classes:
+		picked.append(COLORLESS if k in COLORLESS_CLASSES else colors.pop_front())
 	return picked
 
 func setup(board_seed, roster, elements, element_turn=0):
@@ -76,8 +94,9 @@ func setup(board_seed, roster, elements, element_turn=0):
 	for i in 4:
 		units.append(make_unit(roster[i], elements[i], START[i], false))
 		var enemy_class = [0,4,1,3][i] if board_seed == 0 else (rng.randi_range(0,4) if i != 3 else rng.randi_range(0,5))
-		# Still drawn, so each map keeps the land it always had.
-		if i>0: rng.randi_range(0,element_count(enemy_class)-1)
+		# Still drawn, as it was before elements were set by class, so each map keeps the
+		# land it always had.
+		if i>0: rng.randi_range(0,(4 if enemy_class in [3,4,5] else 3)-1)
 		foes.append(enemy_class)
 		units.append(make_unit(enemy_class, 0, FOES[i], true))
 	var mixed=enemy_elements(board_seed,foes,element_turn)

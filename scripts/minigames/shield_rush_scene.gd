@@ -11,14 +11,23 @@ const READY=[Color("fbe6ff"),Color("bb3cff"),Color("42107c")]
 const STRIDE=.32
 # The outline closes over this long before the beat.
 const RING_TIME=.62
-# Grass further than this from the eye is too small to see.
-const GRASS_SEEN=24.0
+# The grass reaches this far ahead of the eye, and is all there for the first stretch.
+const GRASS_AHEAD=75.0
+const GRASS_FULL=22.0
 const SWINGS={"across":"Melee_1H_Attack_Slice_Horizontal","down":"Melee_1H_Attack_Chop","tilted":"Melee_1H_Attack_Slice_Diagonal"}
 var day_light
 var day_ambient
 var day_strength
 var thrown=0
 var landed=false
+# An endless run loops through the same stretch of land (ShieldRush.LOOP), so it has
+# groves of its own that repeat every loop, and the far land rides along with the eye.
+# The ground's pattern and the path follow the land, not the world, and the grass
+# repeats every loop, so the loop never shows. A battle round sees the usual groves and none of this.
+var near_groves=Node3D.new()
+var loop_groves=Node3D.new()
+var far_land=Node3D.new()
+var ground_origin=Vector2.ZERO
 
 func _init():
 	sky_color=Color("ff9d72")
@@ -38,6 +47,82 @@ func build():
 	day_light=stage.light_source.light_color
 	day_ambient=stage.env.ambient_light_color
 	day_strength=stage.env.ambient_light_energy
+	for node in [near_groves,loop_groves,far_land]: add_child(node)
+
+# As the range plants it, in the same order, with the near groves, the far land and
+# the endless loop's groves each batched apart.
+func plant_land():
+	var rng=RandomNumberGenerator.new()
+	rng.seed=73
+	plant_groves(rng)
+	finish_scenery(near_groves)
+	plant_backdrop(rng)
+	plant_hills(rng)
+	plant_clouds(rng)
+	finish_scenery(far_land)
+	plant_grass()
+	plant_loop_groves()
+	finish_scenery(loop_groves)
+
+# The meadow starts behind the eye, which runs, and carries on a loop past the forest
+# wall, which rides along in an endless run.
+func grass_start():
+	return 4*GRASS_STEP
+
+func grass_field_end():
+	return far_target+14.0+game_rules().LOOP
+
+func grass_half(_z):
+	return 22.0
+
+# The loop is a whole number of rows, and the turns repeat with it.
+func grass_turn(x,row):
+	return (x*3-posmod(row,roundi(game_rules().LOOP/GRASS_STEP))*GRASS_STEP)*1.1
+
+# Down the run, the eye passes close to every chunk along the path.
+func dense_grass(middle):
+	return absf(middle.x)<14.0
+# One loop's worth of wood along the lane, laid down again every loop from just behind
+# the eye to past the forest wall. Its edge wanders in step with the loop.
+func plant_loop_groves():
+	var rng=RandomNumberGenerator.new()
+	rng.seed=97
+	var loop=game_rules().LOOP
+	var band=[]
+	var z=-2.0
+	while z>-2.0-loop+1.0:
+		for side in [-1,1]:
+			var edge=5.4+1.6*sin(z*TAU*2.0/loop+side*1.9)+rng.randf_range(-.5,.8)
+			var count=1 if rng.randf()<.18 else rng.randi_range(2,3)
+			for i in count:
+				var back=pow(rng.randf(),1.6)*7.0+i*rng.randf_range(1.2,2.8)
+				var single=rng.randf_range(1.6,2.3)*(1.0+back*.05)*1.1*2.3
+				band.append(["tree",MAP_TREES[rng.randi()%MAP_TREES.size()],Vector3(side*(edge+back),0,z+rng.randf_range(-1.3,1.3)),Vector3(single,single*rng.randf_range(.9,1.3),single),rng.randf()*TAU])
+			if rng.randf()<.35:
+				var rock=rng.randf_range(.16,.32)
+				band.append(["tree",ROCKS[rng.randi()%ROCKS.size()],Vector3(side*(edge-rng.randf_range(.8,1.8)),0,z+rng.randf_range(-1,1)),Vector3(rock,rock*.7,rock),rng.randf()*TAU])
+			if rng.randf()<.55:
+				var small=rng.randf_range(.5,.8)
+				band.append(["bloom","flowers" if rng.randf()<.6 else "mushrooms",Vector3(side*rng.randf_range(2.2,edge-.4),0,z+rng.randf_range(-1.5,1.5)),Vector3.ONE*small,rng.randf()*TAU])
+		z-=rng.randf_range(1.7,2.7)
+	for k in range(-1,6):
+		for each in band:
+			var at=each[2]-Vector3(0,0,k*loop)
+			if at.z>13.0 or at.z<-160.0: continue
+			if each[0]=="tree": kit_scenery(each[1],true,at,each[3],each[4])
+			else: add_scenery(each[1],stage.kit.geometry(each[1]),null,false,at,each[3],each[4])
+
+# The grass fades out this far ahead of the warrior as they run, and is all there for
+# the first stretch.
+func grass_end():
+	return Vector3(0,0,maxf(-grass_field_end(),game.view.eye.z-GRASS_AHEAD))
+
+func grass_thin_end():
+	return Vector3(0,0,game.view.eye.z-GRASS_FULL)
+
+func game_rules():
+	# Loaded, not preloaded: the rules preload this scene.
+	return load("res://scripts/minigames/shield_rush.gd")
 
 # The warrior's powers are warmed by the first infantry game.
 func warm_powers():
@@ -45,8 +130,8 @@ func warm_powers():
 
 func enter():
 	super()
-	ground_material.set_shader_parameter("clearing",2.6)
-	ground_material.set_shader_parameter("path_end",12.0)
+	path_parameter("clearing",2.6)
+	path_parameter("path_end",12.0)
 	blur.set_shader_parameter("near_distance",50.0)
 	blur.set_shader_parameter("far_distance",130.0)
 	stage.light_source.light_color=SUNSET
@@ -55,9 +140,19 @@ func enter():
 	stage.env.ambient_light_energy=.42
 	thrown=0
 	landed=false
+	var looping=arcade.endless
+	near_groves.visible=not looping
+	loop_groves.visible=looping
+	far_land.position=Vector3.ZERO
+	ground_origin=Vector2(stage.global_position.x,stage.global_position.z)
+	if looping:
+		# The path runs on for ever, with no clearing to reach.
+		path_target=Vector2(0,-1e6)
+		path_parameter("target",path_target)
 
 func leave():
 	super()
+	if stage and stage.hero: stage.hero.player.speed_scale=1.0
 	if not stage or not day_light: return
 	stage.light_source.light_color=day_light
 	stage.env.ambient_light_color=day_ambient
@@ -114,10 +209,14 @@ func flash_opponent():
 
 func render():
 	game.follow()
+	# The legs and swings keep up with the music as it quickens.
+	stage.hero.player.speed_scale=game.pace() if arcade.started and arcade.result<0 else 1.0
+	if arcade.endless:
+		path_parameter("origin",ground_origin+Vector2(0,game.shift))
+		far_land.position.z=game.view.eye.z-game.EYE.z
 	super()
-	var eye=game.view.eye.z
-	for node in patches:
-		if node.visible: node.visible=node.position.z<eye+1.0 and node.position.z>eye-GRASS_SEEN
+	if arcade.endless:
+		ground_material.set_shader_parameter("shade_center",Vector2(-30.0+fposmod(arcade.t*1.6+12.0,70.0),game.view.eye.z-game.shift-23.0))
 
 func place_scene():
 	var enemy=game.target_spot()

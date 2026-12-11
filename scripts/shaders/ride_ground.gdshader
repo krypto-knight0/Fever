@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://scripts/shaders/map_daylight.gdshaderinc"
+#include "res://scripts/shaders/stage_turf.gdshaderinc"
 
 // The cavalry road: a packed dirt road of three lanes over a grassy hill, with
 // fields beyond, all sliding toward the rider. Cloud shade rides along with the
@@ -39,21 +40,37 @@ void fragment() {
 	// Mown strips along the verges.
 	float strip = smoothstep(0.35, 0.65, abs(fract(p.y / 4.0) * 2.0 - 1.0));
 	color *= 1.0 + (strip - 0.5) * 0.08 * (1.0 - smoothstep(road_half + 6.0, road_half + 14.0, across));
+	color = painted_turf(color, p, away);
 
-	// The road: packed dirt, darker in the hoof-worn middle of each lane, with
-	// pale dashes between lanes and a soft verge.
-	float edge = road_half + 0.12 * sin(p.y * 0.9) + 0.06 * sin(p.y * 2.3);
+	// The road: packed dirt, darker and hoof-pocked down the middle of each lane,
+	// with a ridge of pale gravel and weeds between lanes and a ragged, stony verge.
+	float rough = turf_detail(p, 0.5);
+	float edge = road_half + 0.12 * sin(p.y * 0.9) + 0.06 * sin(p.y * 2.3) + (turf_noise(p * vec2(1.3, 2.2)) - 0.5) * 0.4 * rough;
 	float road = 1.0 - smoothstep(edge - 0.18, edge + 0.1, across);
-	vec3 dirt = vec3(0.82, 0.58, 0.40) * (0.92 + 0.1 * fine);
-	float worn = 1.0 - smoothstep(0.0, lane * 0.32, abs(fract(p.x / lane + 0.5) - 0.5) * lane);
+	float grit = turf_noise(p * 2.3) * 0.6 + turf_noise(p * 7.1 + 3.0) * 0.4;
+	vec3 dirt = vec3(0.82, 0.58, 0.40) * (0.9 + 0.1 * fine + 0.16 * (grit - 0.5) * turf_detail(p, 0.2));
+	// Broad darker patches, where the road has been wet.
+	dirt *= 1.0 - 0.1 * smoothstep(0.55, 0.8, turf_noise(p * vec2(0.35, 0.22) + 9.0));
+	float in_lane = abs(fract(p.x / lane + 0.5) - 0.5) * lane;
+	float worn = 1.0 - smoothstep(0.0, lane * 0.32, in_lane);
 	dirt = mix(dirt, vec3(0.70, 0.47, 0.32), worn * 0.32);
-	float divider = 1.0 - smoothstep(0.05, 0.11, abs(across - lane * 0.5));
-	float dash = step(0.45, fract(p.y / 3.0));
-	dirt = mix(dirt, vec3(0.98, 0.86, 0.66), divider * dash * 0.7);
-	// A pale lip where the dirt meets the grass.
-	float lip = (1.0 - smoothstep(0.0, 0.35, abs(across - edge))) * 0.35;
+	// Hoofprints, scattered down each lane's middle.
+	float prints = turf_pebbles(p + vec2(0.17, 0.0), 0.36, 0.3) * (1.0 - smoothstep(lane * 0.12, lane * 0.26, in_lane));
+	dirt *= 1.0 - 0.16 * min(prints, 1.0);
+	// Between lanes, where no hoof goes: a low ridge of gravel, weeds poking through.
+	float ridge_off = abs(across - lane * 0.5) + (turf_noise(p * vec2(3.0, 1.1)) - 0.5) * 0.05 * rough;
+	float ridge = 1.0 - smoothstep(0.1, 0.2, ridge_off);
+	vec3 gravel = vec3(0.90, 0.78, 0.60) * (0.9 + 0.2 * turf_noise(p * 9.0) * turf_detail(p, 0.12));
+	float weed = step(0.66, turf_noise(p * vec2(4.0, 2.6) + 4.0)) * turf_detail(p, 0.25);
+	gravel = mix(gravel, vec3(0.50, 0.62, 0.26), weed * 0.8);
+	dirt = mix(dirt, gravel, ridge * 0.85);
+	// Stones kicked to the verge, and a pale lip where the dirt meets the grass.
+	float verge = 1.0 - smoothstep(0.0, 0.45, abs(across - edge + 0.1));
+	float stone = turf_pebbles(p + vec2(0.0, 0.29), 0.5, 0.5) * verge;
+	float lip = (1.0 - smoothstep(0.0, 0.35, abs(across - edge))) * 0.3;
 	color = mix(color, vec3(0.92, 0.8, 0.6), lip);
 	color = mix(color, dirt, road);
+	color = mix(color, vec3(0.70, 0.64, 0.56) * (0.8 + 0.2 * stone), min(stone, 1.0) * 0.8);
 
 	// Cloud shade drifting along with the land.
 	if (cloud_shade_on) {

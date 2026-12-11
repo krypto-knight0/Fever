@@ -36,6 +36,16 @@ var haze_far=330.0
 # Where the screen blur starts and is full.
 var blur_near=40.0
 var blur_far=110.0
+# The grass's level of detail. Every patch draws the same tuft of blades: up close
+# all of them, and far off only the first third, which is all the shader leaves
+# standing out there anyway. Shares of the way from the eye to where the grass ends.
+const GRASS_THIN_FROM=.3
+const GRASS_THIN_TO=.7
+const GRASS_FADE_FROM=.78
+var grass_dense
+var grass_sparse
+var grass_nodes=[]
+var grass_reach_seen=-1.0
 
 func build():
 	super()
@@ -141,6 +151,138 @@ func grass_node(blades,at,size,yaw):
 	add_child(node)
 	return node
 
+# Subclasses hand over their tuft and the patch nodes that draw it.
+func level_grass_with(dense,nodes):
+	grass_dense=dense
+	grass_sparse=StageGrass.patch(StageGrass.SPARSE_BLADES)
+	grass_nodes=nodes
+
+# --- A whole meadow of grass, in chunks ---------------------------------------------
+# Patches laid out on a grid, gathered CHUNK by CHUNK into one batch each, so a field
+# of hundreds of patches is a few dozen draws. Each chunk has a sparse batch, of every
+# patch's first blades, and, where the eye comes near enough to need it, a dense one.
+const CHUNK=4
+const CHUNK_DATA=16
+var grass_chunks=[]
+
+# `spots` holds each patch as [place on the ground, turn]. `dense_near` says, for a
+# chunk's middle, whether to make its dense batch now rather than when it's first seen.
+func plant_grass_chunks(spots,step,dense_near):
+	var layout=StageGrass.patch_layout()
+	var span=step*CHUNK
+	var groups={}
+	for spot in spots:
+		var key=Vector2i(floori(spot[0].x/span),floori(spot[0].z/span))
+		if not groups.has(key): groups[key]=[]
+		groups[key].append(spot)
+	var size=Vector3.ONE*step/2.5
+	for key in groups:
+		var places=[]
+		var middle=Vector3.ZERO
+		for spot in groups[key]:
+			places.append(Transform3D(Basis(Vector3.UP,spot[1]).scaled(size),spot[0]))
+			middle+=spot[0]/groups[key].size()
+		var radius=0.0
+		for place in places: radius=maxf(radius,place.origin.distance_to(middle))
+		radius+=StageGrass.PATCH_REACH*size.x
+		var node=MultiMeshInstance3D.new()
+		node.material_override=blade
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.extra_cull_margin=1.0
+		var chunk={"node":node,"places":places,"layout":layout,"middle":middle,"radius":radius,"dense":null,
+			"sparse":chunk_batch(places,layout,StageGrass.SPARSE_BLADES)}
+		if dense_near.call(middle): chunk.dense=chunk_batch(places,layout,StageGrass.PATCH_BLADES)
+		node.multimesh=chunk.sparse
+		add_child(node)
+		grass_chunks.append(chunk)
+
+# Every patch's first `count` blades, rank by rank, so the grass slider can thin a
+# chunk evenly by drawing only its first instances. Written straight into the batch's
+# buffer: twelve numbers of transform, then four of custom data, for each blade.
+static func chunk_batch(places,layout,count):
+	var batch=StageGrass.batch(places.size()*count)
+	var data=PackedFloat32Array()
+	data.resize(batch.instance_count*CHUNK_DATA)
+	var k=0
+	for i in count:
+		var shape=layout[0][i]
+		var tint=layout[1][i]
+		for place in places:
+			var t=place*shape
+			var b=t.basis
+			data[k]=b.x.x; data[k+1]=b.y.x; data[k+2]=b.z.x; data[k+3]=t.origin.x
+			data[k+4]=b.x.y; data[k+5]=b.y.y; data[k+6]=b.z.y; data[k+7]=t.origin.y
+			data[k+8]=b.x.z; data[k+9]=b.y.z; data[k+10]=b.z.z; data[k+11]=t.origin.z
+			data[k+12]=tint.r; data[k+13]=tint.g; data[k+14]=tint.b; data[k+15]=tint.a
+			k+=CHUNK_DATA
+	batch.buffer=data
+	return batch
+
+# The grass slider, on both kinds of patch and every chunk.
+func thin_patches():
+	if grass_dense: StageGrass.thin(grass_dense,grass_sparse)
+	var keep=Settings.blades(StageGrass.PATCH_BLADES)
+	for chunk in grass_chunks:
+		var patches=chunk.places.size()
+		chunk.sparse.visible_instance_count=patches*mini(keep,StageGrass.SPARSE_BLADES)
+		if chunk.dense: chunk.dense.visible_instance_count=patches*keep
+		chunk.node.visible=keep>0
+
+# Where the grass ends, straight ahead, in the stage's space. Patches appear and
+# vanish past this, so the blades have sunk away before it.
+func grass_end():
+	return null
+
+# Where the field has thinned out to its far share, if not partway to its end.
+func grass_thin_end():
+	return null
+
+# Sets the shader's distances from the eye to the grass's end, and gives every patch
+# and chunk that the field has already thinned out its sparse batch.
+func level_grass():
+	if grass_nodes.is_empty() and grass_chunks.is_empty(): return
+	var end=grass_end()
+	if end==null: return
+	var eye=stage.camera.global_position
+	var margin=StageGrass.PATCH_REACH*.96
+	var reach=maxf(4.0,eye.distance_to(to_global(end))-margin)
+	var thin_end=grass_thin_end()
+	var thin_far=reach*GRASS_THIN_TO if thin_end==null else minf(eye.distance_to(to_global(thin_end)),reach*GRASS_FADE_FROM)
+	if absf(reach-grass_reach_seen)>.05:
+		grass_reach_seen=reach
+		var thin_near=thin_far*GRASS_THIN_FROM/GRASS_THIN_TO
+		blade.set_shader_parameter("thin_near",thin_near)
+		blade.set_shader_parameter("thin_far",thin_far)
+		blade.set_shader_parameter("keep_far",StageGrass.KEEP_FAR)
+		blade.set_shader_parameter("fade_near",reach*GRASS_FADE_FROM)
+		blade.set_shader_parameter("fade_far",reach)
+		# The ground's painted turf matches the blades as they thin.
+		var ground_look=get("ground_material")
+		if ground_look:
+			ground_look.set_shader_parameter("turf_near",thin_near)
+			ground_look.set_shader_parameter("turf_far",thin_far)
+	for node in grass_nodes:
+		if not node.visible: continue
+		var near=eye.distance_to(node.global_position)-StageGrass.PATCH_REACH*node.scale.x
+		var want=grass_sparse if near>=thin_far else grass_dense
+		if node.multimesh!=want: node.multimesh=want
+	# A chunk out of sight keeps its sparse batch: it isn't drawn, so that's free, and
+	# it saves making a dense one for a chunk beside the eye that's never seen close.
+	var frustum=stage.camera.get_frustum()
+	for chunk in grass_chunks:
+		if not chunk.node.visible: continue
+		var middle=to_global(chunk.middle)
+		var close=eye.distance_to(middle)-chunk.radius<thin_far
+		if close:
+			for plane in frustum:
+				if plane.distance_to(middle)>chunk.radius:
+					close=false
+					break
+		if close and not chunk.dense:
+			chunk.dense=chunk_batch(chunk.places,chunk.layout,StageGrass.PATCH_BLADES)
+			chunk.dense.visible_instance_count=chunk.places.size()*Settings.blades(StageGrass.PATCH_BLADES)
+		var want=chunk.dense if close else chunk.sparse
+		if chunk.node.multimesh!=want: chunk.node.multimesh=want
 func warm():
 	if planted: return
 	planted=true
@@ -162,6 +304,8 @@ func enter():
 	for material in [scenery_material,shapes_material,cloud_material]:
 		material.set_shader_parameter("mist",mist_color)
 	blade.set_shader_parameter("cloud_shade",Settings.values.clouds)
+	grass_reach_seen=-1.0
+	thin_patches()
 	blur.set_shader_parameter("near_distance",blur_near)
 	blur.set_shader_parameter("far_distance",blur_far)
 	haze.visible=Settings.values.blur
@@ -192,6 +336,7 @@ func render():
 	sky_material.set_shader_parameter("drift",breeze())
 	cloud_material.set_shader_parameter("drift",arcade.t*.6)
 	place_scene()
+	level_grass()
 	for i in range(shadow_used,shadows.size()): shadows[i].visible=false
 
 # Subclasses place their actors here.

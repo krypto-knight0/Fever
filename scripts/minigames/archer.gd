@@ -59,7 +59,21 @@ const FLIGHT=[.62,.72]
 const CHASE_ZOOM=1.3
 const CHASE_EASE=.35
 const SHOT_HANDOFF=.60
+# Endless Practice: every headshot sets up the next shot, a little harder, and anything
+# else ends the run. Each headshot moves the enemy this much further off, to FARTHEST,
+# where the groves still leave the lane clear, and paces, sways and strays more, to caps.
+const NEXT_SHOT_PAUSE=.85
+const FARTHER=2.5
+const FARTHEST=58.0
+const QUICKER=.08
+const QUICKEST=1.8
+const SHAKIER=.07
+const SHAKIEST=1.7
+const WIDER=.08
+const WIDEST=1.4
 var view=View.new(EYE,LENS,HORIZON)
+# Seconds left watching a headshot land before the next shot is set up.
+var between=0.0
 var distance=27.0
 var enemy=Vector3.ZERO
 var hover=0.0
@@ -90,15 +104,45 @@ var released_part=""
 func prepare():
 	super()
 	reset_lens()
+	set_target()
+	ball=view.project(nocked_tip(1.0,CANVAS_CENTER))
+
+# Where the enemy stands and paces, and where the sight starts, for one shot.
+func set_target():
 	var span=DISTANCE[shot_range-2]
-	distance=arcade.rng.randf_range(span[0],span[1])
+	distance=minf(FARTHEST,arcade.rng.randf_range(span[0],span[1])+streak()*FARTHER)
 	hover=HOVER if arcade.victim.k==2 else 0.0
 	goal_phase=arcade.rng.randf_range(0,TAU)
 	update_goal()
 	aim=scope_focus()
 	aim_origin=aim
 	sway_time=arcade.rng.randf_range(3.0,9.0)
+
+# How much harder each headshot of an endless run makes the next. 1 otherwise.
+func harder(step,most):
+	return minf(most,1.0+streak()*step)
+
+# Endless Practice, after a headshot: the bow comes down, the view goes back to the
+# archer's eye, and the enemy walks on from somewhere new, with a fresh clock.
+func next_shot():
+	between=0.0
+	shot=false
+	flight_time=0.0
+	flight_progress=0.0
+	scope=0.0
+	hold_time=0.0
+	held=false
+	arcade.t=0
+	released_grade=0
+	released_part=""
+	follow_zoom=1.0
+	follow_center=CANVAS_CENTER
+	reset_lens()
+	arcade.fx.history.clear()
+	set_target()
+	update_view()
 	ball=view.project(nocked_tip(1.0,CANVAS_CENTER))
+	if scene: scene.next_target()
 
 func chest():
 	return CHEST[arcade.victim.k]*MODEL_SCALE[arcade.victim.k]
@@ -109,7 +153,7 @@ func enemy_yaw():
 
 func update_goal():
 	var lift=hover+.16*sin(goal_phase*2.4) if hover>0 else 0.0
-	enemy=Vector3(sin(goal_phase)*LANE,lift,EYE.z-distance)
+	enemy=Vector3(sin(goal_phase)*LANE*harder(WIDER,WIDEST),lift,EYE.z-distance)
 	goal=view.project(enemy+Vector3.UP*chest())
 	target_scale=view.pixels(distance)*model_scale/100.0
 	feet=view.project(enemy)
@@ -126,15 +170,18 @@ func target_ground():
 func scope_focus():
 	return view.project(Vector3(0,hover+chest(),EYE.z-distance))
 
+# Past the range's far end, an endless run's sight closes in partway, so a far enemy
+# is smaller but still a fair mark.
 func scope_zoom():
-	return SCOPE_ZOOM[shot_range-2]
+	var far=DISTANCE[shot_range-2][1]
+	return SCOPE_ZOOM[shot_range-2]*lerpf(1.0,maxf(1.0,distance/far),.5)
 
 # The sway, in canvas pixels. It comes in as the bow comes up. Its clock starts
 # partway through, so the first moments already drift instead of sitting still.
 func sway():
 	var t=sway_time*SWAY_PACE
 	var tired=lerpf(STEADY,TIRED,clampf(hold_time/FATIGUE,0,1))
-	var amount=SWAY*view.pixels(distance)*(1.0-minf(.5,arcade.skill*.03))*smoothstep(0,1,scope)*tired
+	var amount=SWAY*view.pixels(distance)*(1.0-minf(.5,arcade.skill*.03))*smoothstep(0,1,scope)*tired*harder(SHAKIER,SHAKIEST)
 	return Vector2(.8*sin(t*1.37)+.35*sin(t*2.9),.6*sin(t*1.03)+.3*sin(t*2.3))*amount
 
 # Where the crosshair is, sway and all. A loosed shot holds its point.
@@ -150,7 +197,10 @@ func shot_grade():
 	return released_grade if shot or flight_progress>0 else aim_grade()
 
 func live_grade():
+	if between>0: return 3
 	if arcade.down: return aim_grade()
+	# Between shots, an endless run shows how far it has come.
+	if arcade.endless and not shot: return arcade.grade()
 	return shot_grade() if shot else 0
 
 func on_grade_up():
@@ -249,8 +299,12 @@ func update_view():
 	follow_center=focus-(focus.lerp(SCOPE_SPOT,ease)-CANVAS_CENTER)/zoom+sway()*.5
 
 func update(dt,_step):
+	if between>0:
+		between-=dt
+		if between<=0: next_shot()
+		return
 	if not shot:
-		goal_phase+=dt*PACE
+		goal_phase+=dt*PACE*harder(QUICKER,QUICKEST)
 		update_goal()
 		scope=move_toward(scope,1.0 if arcade.down else 0.0,dt/RAISE_TIME)
 		if arcade.down:
@@ -267,6 +321,17 @@ func update(dt,_step):
 	var points=shot_grade()
 	# Only Practice has a local impact. In battle the map owns the hit and reaction.
 	var mark=lens.project(strike)
+	if arcade.endless:
+		# A headshot counts one and sets up the next. Anything else ends the run.
+		if points==3:
+			arcade.award(mark,1)
+			between=NEXT_SHOT_PAUSE
+			return
+		if points and scene: scene.reward()
+		arcade.fx.fail(mark)
+		arcade.cue.emit("impact",.78)
+		arcade.stop()
+		return
 	if not arcade.practice:
 		arcade.score=points
 	elif points:
@@ -278,7 +343,7 @@ func update(dt,_step):
 
 # A shot already in the air still decides the round.
 func on_timeout():
-	if not shot: arcade.stop()
+	if not shot and between<=0: arcade.stop()
 
 func finish_pause():
 	if not arcade.practice and flight_progress>0: return 0.0
@@ -291,7 +356,7 @@ func advance_finish(_dt):
 
 # A tap during the fade-in could charge or fire at a target not yet in view.
 func ignores_press():
-	return shot or arcade.down or arcade.entering
+	return shot or arcade.down or arcade.entering or between>0
 
 func on_button(p):
 	return p.distance_to(BUTTON)<=BUTTON_REACH
@@ -373,7 +438,7 @@ func draw_sight_shade(amount):
 			arcade.draw_primitive(PackedVector2Array([SCOPE_SPOT+a*from[0],SCOPE_SPOT+b*from[0],SCOPE_SPOT+b*to[0],SCOPE_SPOT+a*to[0]]),PackedColorArray([near,near,far,far]),PackedVector2Array())
 
 func draw():
-	if shot: return
+	if shot or between>0: return
 	var zoom=follow_zoom
 	if arcade.down:
 		# The crosshair takes the color of what it is on.

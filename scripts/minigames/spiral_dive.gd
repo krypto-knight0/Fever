@@ -80,8 +80,43 @@ var stop_distance=0.0
 var stop_offset=Vector2.ZERO
 # The path, a point per unit of travel, laid out the first time it is needed.
 static var line=[]
+# Endless Practice: at the bottom of the spiral the flier climbs back round to the top,
+# along `climb`, a point per unit of travel, and spirals down again, over and over. The
+# path then repeats every loop_length. Rings keep coming, a missed one ends the run, and
+# past a Crit they shrink and the pace rises, to a limit.
+const WRAP_ALONG=PATH_LENGTH
+const ENDLESS_RINGS_AHEAD=6
+const ENDLESS_RADIUS=[1.5,.015,1.2]
+const ENDLESS_PACE=[.1,1.2]
+# Near the bottom, rings stay this close to the line, clear of the ground.
+const BOTTOM_REACH=2.0
+const BOTTOM_SPAN=22.0
+# No rings where the path turns from diving to climbing, or from climbing back into the
+# dive: as loop distances, from the bottom and round the top. The first ring after each
+# turn comes near the middle, so there's time to settle into the new way.
+const QUIET_BOTTOM=[-6.0,26.0]
+const QUIET_TOP=[-16.0,18.0]
+const SETTLE_REACH=1.6
+static var looping=false
+static var climb=[]
+static var loop_length=0.0
+# Where the next endless ring goes, and which way the rings are wandering.
+var ring_at=Vector2.ZERO
+var ring_heading=0.0
+var rings_made=0
+# Where along the path the next endless ring goes.
+var ring_next=FIRST_RING*SPEED
+# An endless run that ends on the climb dives from there in a curve of its own.
+var dive_from=[]
 
 func prepare():
+	looping=endless()
+	if looping:
+		if line.is_empty(): lay_path()
+		if climb.is_empty(): lay_climb()
+		ring_heading=arcade.rng.randf_range(0,TAU)
+		while rings.size()<ENDLESS_RINGS_AHEAD: add_ring()
+		return
 	var rng=arcade.rng
 	var at=Vector2.ZERO
 	var heading=rng.randf_range(0,TAU)
@@ -108,7 +143,51 @@ func ring_stage(i):
 	return 0 if i<GOALS[0] else (1 if i<GOALS[1] else 2)
 
 func pace():
+	if looping and arcade.score>=GOALS.back(): return STAGE_PACE[2]*minf(1.0+ENDLESS_PACE[0]*beyond(),ENDLESS_PACE[1])
 	return STAGE_PACE[ring_stage(arcade.score)]
+
+# The next endless ring: the opening stages as in battle, then ever smaller.
+func add_ring():
+	var rng=arcade.rng
+	var i=rings_made
+	rings_made+=1
+	var stage=ring_stage(i)
+	var distance=ring_next
+	var settle=false
+	while quiet(distance):
+		distance+=1.0
+		settle=true
+	ring_next=distance+RING_GAP*SPEED
+	ring_heading+=rng.randf_range(-1.1,1.1)
+	var step=Vector2.RIGHT.rotated(ring_heading)*rng.randf_range(RING_STEPS[stage][0],RING_STEPS[stage][1])
+	if i==0 or settle: step*=.5
+	if settle: ring_at=ring_at.limit_length(SETTLE_REACH)
+	var moved=ring_at+step
+	if absf(moved.x)>RING_BOUNDS.x or absf(moved.y)>RING_BOUNDS.y:
+		step=-ring_at.normalized()*step.length()
+		ring_heading=step.angle()
+		moved=ring_at+step
+	ring_at=moved.clamp(-RING_BOUNDS,RING_BOUNDS)
+	var offset=ring_at
+	# Low down at the bottom of the spiral, keep near the line.
+	var bottom=absf(wrapf(distance-WRAP_ALONG,-loop_length*.5,loop_length*.5))
+	if bottom<BOTTOM_SPAN: offset=offset.limit_length(BOTTOM_REACH)
+	var radius=RING_RADII[stage]
+	if i>=GOALS.back(): radius=maxf(ENDLESS_RADIUS[2],ENDLESS_RADIUS[0]-(i-GOALS.back()+1)*ENDLESS_RADIUS[1])
+	rings.append({"distance":distance,"offset":offset,"radius":radius,"state":WAITING,"time":0.0})
+
+# Whether a place on the endless path is in one of its turns, where no ring goes.
+func quiet(distance):
+	var at=loop_along(distance)
+	if at>=WRAP_ALONG+QUIET_BOTTOM[0] and at<=WRAP_ALONG+QUIET_BOTTOM[1]: return true
+	return at>=loop_length+QUIET_TOP[0] or at<=QUIET_TOP[1]
+
+# Rings far enough ahead, and none long gone. The scene shows each by its place here.
+func keep_rings():
+	while rings.size()-next_ring<ENDLESS_RINGS_AHEAD: add_ring()
+	while next_ring>0 and rings[0].state!=WAITING and arcade.fx.clock-rings[0].time>.5:
+		rings.pop_front()
+		next_ring-=1
 
 func distance():
 	return arcade.t*SPEED
@@ -140,17 +219,71 @@ static func lay_path():
 	for i in line.size():
 		line[i]-=Vector3(finish.x,0,finish.z)
 
-# Off either end of the path, this carries straight on.
+# Off either end of the path, this carries straight on. While looping, it repeats.
 static func path_point(along):
 	if line.is_empty(): lay_path()
+	if looping and loop_length>0:
+		along=fposmod(along,loop_length)
+		if along>=WRAP_ALONG: return climb_point(along-WRAP_ALONG)
+	return line_point(along)
+
+static func line_point(along):
 	var i=clampi(floori(along),0,line.size()-2)
 	return line[i].lerp(line[i+1],along-i)
+
+static func climb_point(along):
+	var i=clampi(floori(along),0,climb.size()-2)
+	return climb[i].lerp(climb[i+1],along-i)
+
+# The climb from the bottom of the spiral back round to its top: a curve that leaves
+# and arrives along the spiral itself, traced finely, then laid a point per unit.
+static func lay_climb():
+	var from=line_point(WRAP_ALONG)
+	var to=line_point(0.0)
+	var leaving=(line_point(WRAP_ALONG+1.0)-line_point(WRAP_ALONG-1.0)).normalized()
+	var arriving=(line_point(1.0)-line_point(0.0)).normalized()
+	var reach=from.distance_to(to)*1.3
+	var fine=[]
+	for i in 2001:
+		var u=i/2000.0
+		var h00=2*u*u*u-3*u*u+1
+		var h10=u*u*u-2*u*u+u
+		var h01=-2*u*u*u+3*u*u
+		var h11=u*u*u-u*u
+		fine.append(from*h00+leaving*reach*h10+to*h01+arriving*reach*h11)
+	var lengths=[0.0]
+	for i in range(1,fine.size()): lengths.append(lengths[-1]+fine[i].distance_to(fine[i-1]))
+	var steps=maxi(2,roundi(lengths[-1]))
+	climb.clear()
+	var j=0
+	for i in steps+1:
+		var want=lengths[-1]*i/steps
+		while j<fine.size()-2 and lengths[j+1]<want: j+=1
+		climb.append(fine[j].lerp(fine[j+1],clampf((want-lengths[j])/maxf(.0001,lengths[j+1]-lengths[j]),0,1)))
+	loop_length=WRAP_ALONG+steps
+
+# Where along one loop a distance falls, while looping.
+static func loop_along(along):
+	return fposmod(along,loop_length) if looping and loop_length>0 else along
+
+# How much the path is turning here, for its bank. The climb eases from the bottom's
+# turn to the top's.
+static func bank_turn(along):
+	var at=loop_along(along)
+	if looping and at>=WRAP_ALONG: return lerpf(winding(WRAP_ALONG),winding(0.0),smoothstep(0.0,1.0,(at-WRAP_ALONG)/(loop_length-WRAP_ALONG)))
+	return winding(at)
+
+# The turn's radius for the camera's look ahead, which also eases round the climb.
+static func view_radius(along):
+	var at=loop_along(along)
+	if looping and at>=WRAP_ALONG: return lerpf(END_RADIUS,START_RADIUS,(at-WRAP_ALONG)/(loop_length-WRAP_ALONG))
+	return turn_radius(at)
 
 # Right, up and forward at this point on the path, banked into the turn.
 func path_frame(along):
 	# Wide enough to span the line's points, so turning has no steps in it.
 	var forward=(path_point(along+1.5)-path_point(along-1.5)).normalized()
-	var up=(Vector3.UP+forward.cross(Vector3.UP).normalized()*BANK*winding(along)).normalized()
+	var up=(Vector3.UP+forward.cross(Vector3.UP).normalized()*BANK*bank_turn(along)).normalized()
 	var right=forward.cross(up).normalized()
 	return [right,right.cross(forward),forward]
 
@@ -165,10 +298,26 @@ func flier_pose():
 		var frame=path_frame(distance())
 		return [world_point(distance(),offset),frame[2],frame[1]]
 	var end=ENEMY_ALONG-DIVE_STOP
+	if not dive_from.is_empty(): return curve_dive(end)
 	var u=dive_share(arcade.finish_progress(),end-stop_distance)
 	var along=lerpf(stop_distance,end,u)
 	var frame=path_frame(along)
 	return [world_point(along,stop_offset*(1.0-u)),frame[2],frame[1].lerp(Vector3.UP,u).normalized()]
+
+# From somewhere on the climb, a curve straight down to where the spiral's own dive
+# ends: [point, forward, up].
+func curve_dive(end):
+	var a=dive_from[0]
+	var d=line_point(end)
+	var arriving=(line_point(end+.5)-line_point(end-.5)).normalized()
+	var reach=a.distance_to(d)*.45
+	var b=a+dive_from[1]*reach
+	var c=d-arriving*reach
+	var u=dive_share(arcade.finish_progress(),a.distance_to(d))
+	var at=a.bezier_interpolate(b,c,d,u)
+	var forward=(a.bezier_derivative(b,c,d,clampf(u,0,1))).normalized()
+	if forward==Vector3.ZERO: forward=arriving
+	return [at,forward,dive_from[2].lerp(Vector3.UP,u).normalized()]
 
 # Leaves at the speed of flight, however far there is to go, and eases to a stop.
 func dive_share(progress,length):
@@ -247,6 +396,7 @@ func update(dt,_step):
 		judge_ring(rings[next_ring])
 		next_ring+=1
 		if arcade.result>=0: return
+	if looping: keep_rings()
 
 func judge_ring(ring):
 	ring.time=arcade.fx.clock
@@ -259,6 +409,8 @@ func judge_ring(ring):
 		combo=0
 		arcade.fx.obstacle_hit(flier_canvas())
 		arcade.cue.emit("wing",.7)
+		# In endless play, a missed ring ends the run.
+		if looping: arcade.stop()
 
 func flier_canvas():
 	return scene.canvas_point(flier_pose()[0]) if scene else Vector2(360,1000)
@@ -271,6 +423,18 @@ func score_fx(p):
 func on_stop():
 	stop_distance=distance()
 	stop_offset=offset
+	if not looping: return
+	# The rest is the spiral's own dive, from wherever this loop has got to. The rings
+	# still fading come along to the same loop.
+	var unwound=stop_distance-loop_along(stop_distance)
+	stop_distance-=unwound
+	for ring in rings: ring.distance-=unwound
+	if stop_distance<WRAP_ALONG:
+		looping=false
+		return
+	var frame=path_frame(stop_distance)
+	dive_from=[world_point(stop_distance,offset),frame[2],frame[1]]
+	stop_offset=Vector2.ZERO
 
 func finish_pause():
 	return super()-(0.0 if arcade.practice else HANDOFF_EARLY)

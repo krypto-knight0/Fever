@@ -13,16 +13,12 @@ const ARROW_SIZE=Vector3(.06,.06,.82)
 const BOW_CANT=.2
 var ground=MeshInstance3D.new()
 var ground_material=ShaderMaterial.new()
-var blades
-var patches=[]
-# Patches left bare because the round's path or clearing runs through them.
-var patch_bare=[]
 # Where this round's path ends.
 var path_target=Vector2(0,-30)
 # The furthest an enemy stands, in world units down the range. Groves keep clear
 # of the lane out to here.
 var far_target=44.0
-# How far the grass reaches down the range.
+# How far down the range the grass is all there; past it, it thins out.
 var grass_reach=30.0
 
 func _init():
@@ -118,61 +114,78 @@ func plant_clouds(rng):
 		var size=rng.randf_range(14,30)
 		add_scenery("cloud-big" if i%3 else "cloud-small",big if i%3 else small,cloud_material,false,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
 
-# Knee-high grass near the archer, everywhere but the round's path, which enter()
-# clears. Blades past this reach are a few pixels tall, and the ground paints them.
+# Knee-high grass over the whole meadow, out to the forest wall, under the groves
+# too. The blade shader keeps it off the round's path and clearing.
+const GRASS_WIDE=30.0
 func plant_grass():
-	blades=StageGrass.patch()
-	var z=-1.6
-	while z>-grass_reach:
-		var x=-9.6
-		while x<=9.7:
-			var node=MultiMeshInstance3D.new()
-			node.multimesh=blades
-			node.material_override=blade
-			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			node.extra_cull_margin=1.0
-			node.position=Vector3(x,0,z)
-			node.rotation.y=(x*3+z)*1.1
-			node.scale=Vector3.ONE*(GRASS_STEP/2.5)
-			add_child(node)
-			patches.append(node)
-			x+=GRASS_STEP
-		z-=GRASS_STEP
+	blade.set_shader_parameter("keep_off_path",true)
+	var spots=[]
+	var row=0
+	while true:
+		var z=-1.6-row*GRASS_STEP+grass_start()
+		if z<-grass_field_end(): break
+		var half=grass_half(z)
+		var column=-ceili(half/GRASS_STEP)
+		while column*GRASS_STEP<=half:
+			var x=column*GRASS_STEP
+			spots.append([Vector3(x,0,z),grass_turn(x,row)])
+			column+=1
+		row+=1
+	plant_grass_chunks(spots,GRASS_STEP,dense_grass)
+
+# How far the meadow starts behind the first row in front of the viewer: far enough
+# back to fill the foreground.
+func grass_start():
+	return 3*GRASS_STEP
+
+# How far the meadow reaches to each side, at z: as far as the eye sees.
+func grass_half(z):
+	return minf(GRASS_WIDE,9.6+.6*maxf(0.0,-z))
+
+# Where the meadow ends, behind the forest wall.
+func grass_field_end():
+	return far_target+14.0
+
+func grass_turn(x,row):
+	return (x*3-row*GRASS_STEP)*1.1
+
+# The chunks the eye stays near get their dense blades while the land is planted.
+func dense_grass(middle):
+	return middle.length()<grass_reach+8.0
+
+func grass_end():
+	return Vector3(0,0,-grass_field_end())
+
+# The meadow is all there out to grass_reach straight ahead, and to its sides.
+func grass_thin_end():
+	return Vector3(0,0,-grass_reach)
 
 # --- Each round -----------------------------------------------------------------
 
 func enter():
 	super()
 	ground_material.set_shader_parameter("mist",mist_color)
-	ground_material.set_shader_parameter("origin",Vector2(stage.global_position.x,stage.global_position.z))
+	path_parameter("origin",Vector2(stage.global_position.x,stage.global_position.z))
 	ground_material.set_shader_parameter("cloud_shade_on",Settings.values.clouds)
-	Settings.thin_grass(patches[0])
+	retarget()
+
+# The path, the clearing and the blur follow the enemy's spot. Endless Practice moves
+# the enemy between shots, and calls this again.
+func retarget():
 	var target=game.target_spot()
 	path_target=Vector2(target.x,target.z)
-	ground_material.set_shader_parameter("target",path_target)
-	clear_path()
+	path_parameter("target",path_target)
 	blur.set_shader_parameter("near_distance",-target.z+6.0)
 	blur.set_shader_parameter("far_distance",-target.z+70.0)
 
 func render():
 	ground_material.set_shader_parameter("shade_center",Vector2(-30.0+fposmod(arcade.t*1.6+12.0,70.0),-18.0))
-	var show_grass=Settings.values.grass>0
-	for i in patches.size(): patches[i].visible=show_grass and not patch_bare[i]
 	super()
 
-# The ground shader's path, as stage x for a z down the range: from in front of
-# the archer straight out to the enemy, wandering a little.
-func path_x(z):
-	var u=clampf(z/minf(path_target.y,-1.0),0.0,1.0)
-	return path_target.x*u+.22*sin(z*.23+1.3)*smoothstep(-.5,-6.0,z)+.12*sin(z*.61)
-
-# No grass grows on the path or in the enemy's clearing.
-func clear_path():
-	patch_bare.resize(patches.size())
-	for i in patches.size():
-		var at=Vector2(patches[i].position.x,patches[i].position.z)
-		var on_path=absf(at.x-path_x(at.y))<1.95 and at.y>path_target.y
-		patch_bare[i]=on_path or at.distance_to(path_target)<3.6
+# The path and clearing, for the ground that paints them and the grass that keeps off.
+func path_parameter(key,value):
+	ground_material.set_shader_parameter(key,value)
+	blade.set_shader_parameter(key,value)
 
 # --- Helpers for the games' scenes ---------------------------------------------
 

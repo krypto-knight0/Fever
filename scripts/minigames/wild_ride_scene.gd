@@ -17,6 +17,13 @@ const KINDS=6
 const TUFT_STEP=2.5
 const TUFT_ROWS=14
 const TUFT_COLUMNS=12
+# Past the tufts, out to where the trails fade, bigger tufts of four patches' worth of
+# the sparse blades: as thin as the field has grown by then, at a quarter of the draws.
+const FAR_STEP=5.0
+const FAR_ROWS=5
+const FAR_COLUMNS=11
+var far_tufts=[]
+var far_blades
 # The shares of the horse's speed at which its element catches, builds and peaks, and
 # how far below one it has to fall to lose it again.
 const POWERS=[.15,.55,.97]
@@ -75,6 +82,29 @@ func plant_tufts():
 	for i in TUFT_ROWS*TUFT_COLUMNS:
 		patches.append(grass_node(blades,Vector3.ZERO,TUFT_STEP/2.5,0.0))
 	road_blades=patches[0]
+	level_grass_with(blades,patches)
+	var quarter=TUFT_STEP*.5
+	var places=[]
+	for corner in [Vector3(-quarter,0,-quarter),Vector3(quarter,0,-quarter),Vector3(-quarter,0,quarter),Vector3(quarter,0,quarter)]:
+		places.append(Transform3D(Basis(Vector3.UP,places.size()*1.9),corner))
+	far_blades=chunk_batch(places,StageGrass.patch_layout(),StageGrass.SPARSE_BLADES)
+	for i in FAR_ROWS*FAR_COLUMNS: far_tufts.append(grass_node(far_blades,Vector3.ZERO,1.0,0.0))
+
+func thin_patches():
+	super()
+	if far_blades: far_blades.visible_instance_count=4*mini(Settings.blades(StageGrass.PATCH_BLADES),StageGrass.SPARSE_BLADES)
+
+# The near tufts are all there; the far ones carry on, thinned, to the end.
+func grass_thin_end():
+	return Vector3(game.camera_x,0,-(TUFT_ROWS-1.5)*TUFT_STEP+5.0)
+
+# The tufts' far row moves on to the next row of the wood here.
+func grass_end():
+	return Vector3(game.camera_x,0,-far_from()-FAR_ROWS*FAR_STEP+FAR_STEP*.5)
+
+# Where the far tufts begin, ahead of the rider: where the near ones stop.
+func far_from():
+	return TUFT_ROWS*TUFT_STEP-5.0
 
 func prepare_batches():
 	for id in TREES: looks.append([stage.kit.geometry(id),null,true])
@@ -104,33 +134,47 @@ func enter():
 	super()
 	trail_tier=0
 	blown_count=0
+	rebased=0
+	# Batches moved by an endless ride's rebases go back where they started.
+	stretches.sort_custom(func(a,b): return a[0].get_index()<b[0].get_index())
+	for i in PATCHES:
+		for node in stretches[i]: node.position.z=-first_along(i)
+	ground_material.set_shader_parameter("leg_length",game.LEG)
+	ground_material.set_shader_parameter("join_width",game.TRAIL_JOIN)
+	send_trails()
+	fill_batches()
+
+# The trails of the twelve legs ahead, for the ground to draw.
+func send_trails():
 	var edges=[]
 	for leg in game.LEGS:
 		for i in game.MOST_TRAILS:
 			var path=game.trails[leg][i] if i<game.trails[leg].size() else [0.0,0.0,0.0]
 			edges.append(Vector4(path[0],path[1],path[2],0))
 	ground_material.set_shader_parameter("trails",edges)
-	ground_material.set_shader_parameter("leg_length",game.LEG)
-	ground_material.set_shader_parameter("join_width",game.TRAIL_JOIN)
-	fill_batches()
+	ground_material.set_shader_parameter("origin",game.origin)
+
+# Rebases seen so far: each moves the batches back a stretch.
+var rebased=0
 
 func fill_batches():
-	var rng=RandomNumberGenerator.new()
-	rng.seed=hash(game.obstacles.size())
+	for i in PATCHES: fill_patch(i)
+
+# Each tree and rock's look comes from its own turn, so a stretch filled again after a
+# rebase shows the same wood.
+func fill_patch(i):
 	var spots=[]
-	for i in PATCHES:
-		var lists=[]
-		for look in looks: lists.append([])
-		spots.append(lists)
+	for look in looks: spots.append([])
 	for o in game.obstacles:
 		if o[0]>game.ROCK: continue
-		var i=clampi(int((o[2]-first_along(0))/PATCH_LENGTH),0,PATCHES-1)
-		var kind=rng.randi()%TREES.size() if o[0]==game.TREE else TREES.size()+rng.randi()%ROCKS.size()
+		if clampi(int((o[2]-first_along(0))/PATCH_LENGTH),0,PATCHES-1)!=i: continue
+		var pick=fposmod(o[4]*157.31,1.0)
+		var kind=int(pick*TREES.size()) if o[0]==game.TREE else TREES.size()+int(pick*ROCKS.size())
 		var bounds=looks[kind][0].get_aabb()
 		var size=Vector3.ONE
 		if o[0]==game.TREE:
 			# Low enough by the trails to see past, and tall at the wood's edge.
-			var tall=rng.randf_range(2.9,3.7)+smoothstep(9.0,16.0,absf(o[1]))*1.5
+			var tall=lerpf(2.9,3.7,fposmod(o[4]*61.7,1.0))+smoothstep(9.0,16.0,absf(o[1]))*1.5
 			size*=tall/bounds.size.y
 		else:
 			size*=o[3]*2.0/maxf(bounds.size.x,bounds.size.z)
@@ -138,20 +182,34 @@ func fill_batches():
 		var turn=Basis(Vector3.UP,o[4]).scaled_local(size)
 		# The models aren't all centered on their feet, so put the middle on the spot.
 		var middle=turn*Vector3(bounds.get_center().x,maxf(0.0,bounds.position.y),bounds.get_center().z)
-		spots[i][kind].append(Transform3D(turn,Vector3(o[1],0,-(o[2]-first_along(i)))-middle))
+		spots[kind].append(Transform3D(turn,Vector3(o[1],0,-(o[2]-first_along(i)))-middle))
+	# The outer woods, the same for the same stretch of the wood.
+	var rng=RandomNumberGenerator.new()
+	rng.seed=hash([i+roundi(game.origin/PATCH_LENGTH),game.obstacles.size() if game.origin==0 else 0])
+	for side in [-1,1]:
+		var across=game.WOOD_EDGE+2.5
+		while across<OUTER_TO:
+			for row in 4:
+				var size=rng.randf_range(3.3,4.8)
+				var at=Vector3(side*(across+rng.randf_range(-1.5,1.5)),0,-(row+rng.randf())*PATCH_LENGTH/4.0)
+				spots[KINDS-1].append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(size,size,size)),at))
+			across+=5.5
+	for kind in looks.size():
+		var batch=stretches[i][kind].multimesh
+		batch.instance_count=spots[kind].size()
+		for j in batch.instance_count: batch.set_instance_transform(j,spots[kind][j])
+
+# Follows the rules' rebases: the first stretch's batches go to the far end, and the
+# far stretches are filled with the new leg. They are past the haze, so nothing pops.
+func follow_rebases():
+	if rebased==game.rebases: return
+	var moves=game.rebases-rebased
+	rebased=game.rebases
+	for n in moves: stretches.push_back(stretches.pop_front())
 	for i in PATCHES:
-		for side in [-1,1]:
-			var across=game.WOOD_EDGE+2.5
-			while across<OUTER_TO:
-				for row in 4:
-					var size=rng.randf_range(3.3,4.8)
-					var at=Vector3(side*(across+rng.randf_range(-1.5,1.5)),0,-(row+rng.randf())*PATCH_LENGTH/4.0)
-					spots[i][KINDS-1].append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(size,size,size)),at))
-				across+=5.5
-		for kind in looks.size():
-			var batch=stretches[i][kind].multimesh
-			batch.instance_count=spots[i][kind].size()
-			for j in batch.instance_count: batch.set_instance_transform(j,spots[i][kind][j])
+		for node in stretches[i]: node.position.z=-first_along(i)
+	for i in range(maxi(0,PATCHES-1-moves),PATCHES): fill_patch(i)
+	send_trails()
 
 # The element builds with the horse's speed, not the grade, and dies back with it.
 func grade_changed(_tier,_tint):
@@ -171,16 +229,19 @@ func trail_power():
 	return game.speed_share()*3.0
 
 func place_scene():
+	follow_rebases()
 	var travel=game.traveled
+	# The whole way ridden, for anything that must not jump when the wood is rebased.
+	var ridden=travel+game.origin
 	follow_speed()
 	ground_material.set_shader_parameter("scroll",travel)
-	ground_material.set_shader_parameter("shade_center",Vector2(-6.0+9.0*sin(arcade.t*.21),travel-fposmod(travel+30.0,90.0)+60.0))
+	ground_material.set_shader_parameter("shade_center",Vector2(-6.0+9.0*sin(arcade.t*.21),ridden-fposmod(ridden+30.0,90.0)+60.0))
 	wood.position.z=travel
 	for i in PATCHES:
 		var from=first_along(i)-travel
 		for node in stretches[i]: node.visible=from<SEEN_AHEAD and from+PATCH_LENGTH>-SEEN_BEHIND and node.multimesh.instance_count>0
 	place_rider()
-	blur_motion(Vector2(game.camera_x,travel))
+	blur_motion(Vector2(game.camera_x,ridden))
 	place_opponent()
 	place_tufts(travel)
 	place_goods(travel)
@@ -252,6 +313,9 @@ func place_opponent():
 # the wood, and moves on to a new one once it's out of view.
 func place_tufts(travel):
 	var show_grass=Settings.values.grass>0
+	# Rows keep their places in the whole wood, across rebases.
+	var origin=game.origin
+	travel+=origin
 	var first_row=floori((travel-5.0)/TUFT_STEP)
 	var first_column=roundi(game.camera_x/TUFT_STEP)-TUFT_COLUMNS/2
 	var i=0
@@ -266,6 +330,21 @@ func place_tufts(travel):
 			var column=first_column+c
 			var along=(row+.5)*TUFT_STEP
 			var across=(column+.5*posmod(row,2))*TUFT_STEP
-			node.visible=game.off_trail(across,along)>1.15
+			node.visible=game.off_trail(across,along-origin)>1.15
 			node.position=Vector3(across,0,travel-along)
 			node.rotation.y=(row*3+column*5)*1.1
+	# The far tufts, a row at a time from where the near ones stop, each keeping its own
+	# place in the wood like them.
+	var far_row=floori((travel+far_from())/FAR_STEP)
+	var far_column=roundi(game.camera_x/FAR_STEP)-FAR_COLUMNS/2
+	i=0
+	for r in FAR_ROWS:
+		for c in FAR_COLUMNS:
+			var node=far_tufts[i]
+			i+=1
+			var row=far_row+r
+			var along=(row+.5)*FAR_STEP
+			var across=(far_column+c+.5*posmod(row,2))*FAR_STEP
+			node.visible=show_grass and along-travel>far_from()-1.5 and game.off_trail(across,along-origin)>2.4
+			node.position=Vector3(across,0,travel-along)
+			node.rotation.y=(row*7+c*3)*1.3

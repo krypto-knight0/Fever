@@ -62,29 +62,63 @@ func prepare():
 func make_course():
 	var rng=arcade.rng
 	# Each four-row phrase mixes lane changes with a jump or duck.
-	var safe=1
 	var first=rng.randi_range(0,1)
 	for section in 3:
 		var moves=["jump","duck"] if section==1 else ["jump" if section==first*2 else "duck"]
-		var slots=[0,1,2,3]
-		if section==0: slots.erase(0)
-		if items and not (items.back()[1] is Array): slots.erase(0)
-		var special={}
-		for move in moves:
-			var idx=rng.randi_range(0,slots.size()-1)
-			special[slots.pop_at(idx)]=move
-		for j in 4:
-			var row=special.get(j)
-			if row==null:
-				# A safe route never demands two lane changes in one interval.
-				var old=safe
-				safe=1 if old!=1 else 2*rng.randi_range(0,1)
-				row=[old if rng.randf()<.70 else 3-old-safe]
-				if items.size()>0 and (section==2 or rng.randf()<.55):
-					row.append(3-row[0]-safe)
-			items.append([ROW_START+items.size()*ROW_INTERVAL,row])
+		lay_section(moves,section==0,1.0 if section==2 else .55)
+
+# The lane that is clear in the last row laid, and when the next row arrives.
+var safe=1
+var rows_laid=0
+var next_row=ROW_START
+
+# Four rows: `moves` among them, and the rest crates and barrels across the lanes.
+# `blocked` is the chance that a row closes two lanes, or 1.0 to always.
+func lay_section(moves,opening,blocked,interval=ROW_INTERVAL):
+	var rng=arcade.rng
+	var slots=[0,1,2,3]
+	if opening: slots.erase(0)
+	if items and not (items.back()[1] is Array): slots.erase(0)
+	var special={}
+	for move in moves:
+		var idx=rng.randi_range(0,slots.size()-1)
+		special[slots.pop_at(idx)]=move
+	for j in 4:
+		var row=special.get(j)
+		if row==null:
+			# A safe route never demands two lane changes in one interval.
+			var old=safe
+			safe=1 if old!=1 else 2*rng.randi_range(0,1)
+			row=[old if rng.randf()<.70 else 3-old-safe]
+			if rows_laid>0 and (blocked>=1.0 or rng.randf()<blocked):
+				row.append(3-row[0]-safe)
+		items.append([next_row,row])
+		rows_laid+=1
+		next_row+=interval
+
+# --- Endless Practice ---------------------------------------------------------------
+# The road never runs out: a new phrase is laid ahead whenever few rows are left. The
+# only end is riding into something. Past a Crit, the rows close up and more of them
+# block two lanes, to a floor, while tiered_pace() speeds the whole ride up.
+const ENDLESS_AHEAD=8
+const DENSEST=.88
+const FASTEST=1.25
+
+# From 0 at a Crit to 1 at five times its score, where the ride stops getting harder.
+func hardness():
+	return clampf(beyond()/4.0,0,1)
+
+func extend_course():
+	while items.size()<ENDLESS_AHEAD:
+		var hard=hardness()
+		var rng=arcade.rng
+		var moves=[["jump"],["duck"],["jump","duck"],["duck","jump"]][rng.randi()%(2 if rng.randf()>.35+.4*hard else 4)]
+		lay_section(moves,false,lerpf(.55,.9,hard),ROW_INTERVAL*lerpf(1.0,DENSEST,hard))
 
 func pace():
+	# Past a Crit, an endless ride speeds up more gently than the shared ramp, as its
+	# rows close up too.
+	if endless() and arcade.normal_reached(): return BASE_PACE*1.6*lerpf(1.0,FASTEST,hardness())
 	return tiered_pace(BASE_PACE)
 
 func score_fx(p):
@@ -118,7 +152,9 @@ func update(_dt,step):
 		else:
 			arcade.award(Vector2(360+(lane-1)*202,1040))
 			combo+=1
-	if not items:
+	if endless():
+		if arcade.result<0: extend_course()
+	elif not items:
 		arcade.stop()
 
 func on_stop():

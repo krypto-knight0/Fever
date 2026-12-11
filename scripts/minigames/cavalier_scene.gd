@@ -224,13 +224,17 @@ func plant_grass():
 		ahead+=GRASS_STEP
 		row+=1
 	road_blades=patches[0]
+	level_grass_with(blades,patches)
+
+# The verges' far row comes around here, over the crest.
+func grass_end():
+	return ground_at(GRASS_FROM+GRASS_SPAN,6.0)
 
 # --- Each round -----------------------------------------------------------------
 
 func enter():
 	super()
 	stage.trails.visible=Settings.values.particles
-	Settings.thin_grass(road_blades)
 	ground_material.set_shader_parameter("mist",mist_color)
 	ground_material.set_shader_parameter("lane",game.LANE)
 	ground_material.set_shader_parameter("road_half",game.LANE*1.7)

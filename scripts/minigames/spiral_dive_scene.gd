@@ -398,7 +398,7 @@ func place_camera(pose):
 	var at=game.offset if arcade.result<0 else game.stop_offset
 	var frame=game.path_frame(along)
 	var from=game.world_point(along-CHASE,at*.72)+frame[1]*LIFT
-	var look=game.world_point(along+game.turn_radius(along)*LEAD,at*.55)
+	var look=game.world_point(along+game.view_radius(along)*LEAD,at*.55)
 	var up=frame[1]
 	# Swing behind the dive quickly, so the flier never slides out of frame.
 	var u=arcade.finish_progress()
@@ -438,6 +438,11 @@ func place_target(pose):
 func place_rings():
 	for i in ring_nodes.size():
 		var node=ring_nodes[i]
+		# Endless play keeps fewer rings at a time than there are nodes.
+		if i>=game.rings.size():
+			node.visible=false
+			glow_nodes[i].visible=false
+			continue
 		var ring=game.rings[i]
 		var age=arcade.fx.clock-ring.time
 		var ahead=i-game.next_ring
@@ -461,7 +466,7 @@ func place_rings():
 			flare=1.0
 			if ring.state==game.PASSED: radius*=1.0+.5*(1.0-left)
 		# Each ring starts its turn somewhere different, so they never line up.
-		var spin=arcade.fx.clock*RING_SPIN*(1.25 if ahead==0 else 1.0)+i*1.7
+		var spin=arcade.fx.clock*RING_SPIN*(1.25 if ahead==0 else 1.0)+ring.distance/(Game.RING_GAP*Game.SPEED)*1.7
 		var band=node.material_override
 		band.set_shader_parameter("tint",Color(color,alpha))
 		band.set_shader_parameter("spin",spin)

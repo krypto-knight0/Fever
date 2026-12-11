@@ -117,6 +117,22 @@ const ENEMY_GAP=14.0
 const MEET_GAP=5.4
 const CHARGE=4.0
 
+# --- Endless Practice ---
+# The wood goes on forever, and the ride ends at the first thing run into. Every
+# stretch covered scores. The wood is laid a leg at a time: once the rider is REBASE_AT
+# along, the first leg is dropped and everything moves back a leg, so the ground's
+# twelve legs of trails always reach well past the haze. `origin` is how far it has
+# moved in all. With distance, the wood fills up and the horse gets faster, until RAMP.
+const REBASE_AT=3*LEG
+const DROP_BEHIND=30.0
+const RAMP=2400.0
+const HARD_WALLED=[.97,.75]
+const HARD_CROWDED=[.97,.8]
+const HARD_SPEED=1.22
+var origin=0.0
+var rebases=0
+var rows_laid=0
+
 var view=View.new(EYE,LENS,HORIZON)
 var follow_zoom=1.0
 var follow_center=CANVAS_CENTER
@@ -159,47 +175,60 @@ func prepare():
 	block_straight_line()
 	obstacles.sort_custom(func(a,b): return a[2]<b[2])
 	meeting=Vector2(trail_near(COURSE+ENEMY_GAP,0.0),COURSE+ENEMY_GAP)
+	# In endless play the enemy is never reached, until the ride ends.
+	if endless(): meeting=Vector2(0,1e9)
 
 # --- The trails ----------------------------------------------------------------
 
+# The last row's trail count and where the wood's trails are centered, as rows are laid.
+var last_count=1
+var middle=0.0
+
 func lay_trails():
-	var rng=arcade.rng
-	var last=1
-	var middle=0.0
 	for row in LEGS+1:
-		var count=1
-		if row>FIRST_FORK and row<LAST_MERGE:
-			# Never a single trail twice running, and most rows have three.
-			count=[2,3,3][rng.randi()%3] if last==1 or rng.randf()<.88 else 1
-			if row==FIRST_FORK+1: count=maxi(2,count)
-		var spots=[]
-		if row>0 and row<=LAST_MERGE:
-			var swing=rng.randf_range(0,FAN_SWING) if absi(count-last)==2 else rng.randf_range(SWING[0],SWING[1])
-			var side=-1.0 if rng.randf()<.5 else 1.0
-			if absf(middle+side*swing)>MEANDER: side=-signf(middle)
-			middle=clampf(middle+side*swing,-MEANDER,MEANDER)
-		last=count
-		for i in count:
-			spots.append(middle+(i-(count-1)*.5)*SPREAD+(rng.randf_range(-.5,.5) if count>1 else 0.0))
-		junctions.append(spots)
-	for leg in LEGS:
-		var from=junctions[leg]
-		var to=junctions[leg+1]
-		var paths=[]
-		var i=0
-		var j=0
-		# Walks both rows together, so every junction joins on and no trails cross.
-		while true:
-			paths.append([from[i],to[j],rng.randf_range(TRAIL_NARROW,TRAIL_WIDE)])
-			var more_i=i<from.size()-1
-			var more_j=j<to.size()-1
-			if not more_i and not more_j: break
-			var steps=[]
-			if more_i and more_j: steps=[[1,1],[1,0],[1,0],[0,1],[0,1]].filter(func(s): return absf(from[i+s[0]]-to[j+s[1]])<=STEEPEST)
-			var step=steps[rng.randi()%steps.size()] if steps else [int(more_i),int(more_j)]
-			i+=step[0]
-			j+=step[1]
-		trails.append(paths)
+		add_row(row)
+		rows_laid+=1
+	for leg in LEGS: link_leg(leg)
+
+# A row of junctions. In endless play the trails fork and rejoin forever.
+func add_row(row):
+	var rng=arcade.rng
+	var count=1
+	if row>FIRST_FORK and (row<LAST_MERGE or endless()):
+		# Never a single trail twice running, and most rows have three.
+		count=[2,3,3][rng.randi()%3] if last_count==1 or rng.randf()<.88 else 1
+		if row==FIRST_FORK+1: count=maxi(2,count)
+	var spots=[]
+	if row>0 and (row<=LAST_MERGE or endless()):
+		var swing=rng.randf_range(0,FAN_SWING) if absi(count-last_count)==2 else rng.randf_range(SWING[0],SWING[1])
+		var side=-1.0 if rng.randf()<.5 else 1.0
+		if absf(middle+side*swing)>MEANDER: side=-signf(middle)
+		middle=clampf(middle+side*swing,-MEANDER,MEANDER)
+	last_count=count
+	for i in count:
+		spots.append(middle+(i-(count-1)*.5)*SPREAD+(rng.randf_range(-.5,.5) if count>1 else 0.0))
+	junctions.append(spots)
+
+# The trails of one leg, between its two rows of junctions.
+func link_leg(leg):
+	var rng=arcade.rng
+	var from=junctions[leg]
+	var to=junctions[leg+1]
+	var paths=[]
+	var i=0
+	var j=0
+	# Walks both rows together, so every junction joins on and no trails cross.
+	while true:
+		paths.append([from[i],to[j],rng.randf_range(TRAIL_NARROW,TRAIL_WIDE)])
+		var more_i=i<from.size()-1
+		var more_j=j<to.size()-1
+		if not more_i and not more_j: break
+		var steps=[]
+		if more_i and more_j: steps=[[1,1],[1,0],[1,0],[0,1],[0,1]].filter(func(s): return absf(from[i+s[0]]-to[j+s[1]])<=STEEPEST)
+		var step=steps[rng.randi()%steps.size()] if steps else [int(more_i),int(more_j)]
+		i+=step[0]
+		j+=step[1]
+	trails.append(paths)
 
 func leg_of(along):
 	return clampi(floori(along/LEG),0,LEGS-1)
@@ -236,20 +265,23 @@ func trail_near(along,across):
 # Closes whole trails with a stack of crates, the one up the middle most of all, so
 # the way through keeps leading off to the sides. Every fork keeps an open way on.
 func wall_trails():
+	for leg in range(FIRST_FORK,LAST_MERGE if not endless() else LEGS): wall_leg(leg)
+
+func wall_leg(leg):
 	var rng=arcade.rng
-	for leg in range(FIRST_FORK,LAST_MERGE):
-		var paths=trails[leg].duplicate()
-		var middle=0.0
-		for path in paths: middle+=(path[0]+path[1])*.5/paths.size()
-		paths.sort_custom(func(a,b): return absf(a[0]+a[1]-middle*2)<absf(b[0]+b[1]-middle*2))
-		var open=trails[leg].duplicate()
-		for chance in WALLED:
-			if rng.randf()>chance: continue
-			for path in paths:
-				if not open.has(path) or not open.any(func(p): return p!=path and p[0]==path[0]): continue
-				if raise_wall(leg,path):
-					open.erase(path)
-					break
+	var paths=trails[leg].duplicate()
+	var center=0.0
+	for path in paths: center+=(path[0]+path[1])*.5/paths.size()
+	paths.sort_custom(func(a,b): return absf(a[0]+a[1]-center*2)<absf(b[0]+b[1]-center*2))
+	var open=trails[leg].duplicate()
+	var hard=leg_ramp(leg)
+	for k in WALLED.size():
+		if rng.randf()>lerpf(WALLED[k],HARD_WALLED[k],hard): continue
+		for path in paths:
+			if not open.has(path) or not open.any(func(p): return p!=path and p[0]==path[0]): continue
+			if raise_wall(leg,path):
+				open.erase(path)
+				break
 
 # A wall across one trail, where it has drawn clear of the others.
 func raise_wall(leg,path):
@@ -257,7 +289,7 @@ func raise_wall(leg,path):
 	var places=[]
 	for i in 12:
 		var along=(leg+lerpf(.28,.8,i/11.0))*LEG
-		if along>COURSE-12.0: continue
+		if along>COURSE-12.0 and not endless(): continue
 		var half=half_width(path,leg,along)
 		var at=trail_at(path,leg,along)
 		if trails[leg].all(func(p): return p==path or absf(trail_at(p,leg,along)-at)>half+half_width(p,leg,along)+RADII[CRATE]*2): places.append(along)
@@ -274,34 +306,40 @@ func raise_wall(leg,path):
 # Rocks, crates and barrels on one side of a trail and then the other, always with
 # room to get by. There are fewer out to the sides of the wood.
 func block_trails():
+	for leg in range(1,LAST_MERGE if not endless() else LEGS): block_leg(leg)
+
+func block_leg(leg):
 	var rng=arcade.rng
-	for leg in range(1,LAST_MERGE):
-		for path in trails[leg]:
-			var side=-1.0 if rng.randf()<.5 else 1.0
-			for share in PLACES:
-				side=-side
-				var out=smoothstep(2.0,7.0,absf(trail_at(path,leg,(leg+share)*LEG)))
-				if rng.randf()>lerpf(CROWDED[0],CROWDED[1],out): continue
-				var along=(leg+share+rng.randf_range(-.05,.05))*LEG
-				if along>COURSE-8.0: continue
-				var kind=[ROCK,CRATE,BARREL,BARREL][rng.randi()%4]
-				var across=trail_at(path,leg,along)+side*(GAP+RADII[kind]-half_width(path,leg,along)+rng.randf_range(0,.5))
-				if way_past(leg,across,along,RADII[kind]):
-					obstacles.append([kind,across,along,RADII[kind],rng.randf()*TAU,false])
+	var hard=leg_ramp(leg)
+	var crowded=[lerpf(CROWDED[0],HARD_CROWDED[0],hard),lerpf(CROWDED[1],HARD_CROWDED[1],hard)]
+	for path in trails[leg]:
+		var side=-1.0 if rng.randf()<.5 else 1.0
+		for share in PLACES:
+			side=-side
+			var out=smoothstep(2.0,7.0,absf(trail_at(path,leg,(leg+share)*LEG)))
+			if rng.randf()>lerpf(crowded[0],crowded[1],out): continue
+			var along=(leg+share+rng.randf_range(-.05,.05))*LEG
+			if along>COURSE-8.0 and not endless(): continue
+			var kind=[ROCK,CRATE,BARREL,BARREL][rng.randi()%4]
+			var across=trail_at(path,leg,along)+side*(GAP+RADII[kind]-half_width(path,leg,along)+rng.randf_range(0,.5))
+			if way_past(leg,across,along,RADII[kind]):
+				obstacles.append([kind,across,along,RADII[kind],rng.randf()*TAU,false])
 
 # Now and then the trails would let a rider straight through the middle. Something
 # stands in the way of that on every leg where there's room for it.
 func block_straight_line():
+	for leg in range(FIRST_FORK,LAST_MERGE if not endless() else LEGS): straight_leg(leg)
+
+func straight_leg(leg):
 	var rng=arcade.rng
-	for leg in range(FIRST_FORK,LAST_MERGE):
-		if obstacles.any(func(o): return leg_of(o[2])==leg and absf(o[1])<o[3]+RIDER): continue
-		for attempt in 14:
-			var kind=CRATE if rng.randf()<.5 else BARREL
-			var along=(leg+rng.randf_range(.1,.9))*LEG
-			var across=rng.randf_range(-.8,.8)
-			if along<COURSE-8.0 and off_trail(across,along)<0 and way_past(leg,across,along,RADII[kind]):
-				obstacles.append([kind,across,along,RADII[kind],rng.randf()*TAU,false])
-				break
+	if obstacles.any(func(o): return leg_of(o[2])==leg and absf(o[1])<o[3]+RIDER): return
+	for attempt in 14:
+		var kind=CRATE if rng.randf()<.5 else BARREL
+		var along=(leg+rng.randf_range(.1,.9))*LEG
+		var across=rng.randf_range(-.8,.8)
+		if (along<COURSE-8.0 or endless()) and off_trail(across,along)<0 and way_past(leg,across,along,RADII[kind]):
+			obstacles.append([kind,across,along,RADII[kind],rng.randf()*TAU,false])
+			break
 
 # Whether every trail still has a gap past something here. Trails run together near
 # a junction, so one thing can stand in two of them.
@@ -319,9 +357,12 @@ func way_past(leg,across,along,radius):
 
 # Trees and rocks over everything that isn't trail, and thick at the wood's edges.
 func plant_woods():
+	plant_band(PLANT_FROM,LEGS*LEG)
+
+func plant_band(from,to):
 	var rng=arcade.rng
-	var along=PLANT_FROM
-	while along<LEGS*LEG:
+	var along=from
+	while along<to:
 		var across=-WOOD_EDGE
 		while across<=WOOD_EDGE:
 			var at=Vector2(across+rng.randf_range(-1.1,1.1),along+rng.randf_range(-1.1,1.1))
@@ -393,12 +434,51 @@ func focus_lost():
 func speed_share():
 	return clampf(inverse_lerp(SPEED,TOP_SPEED,speed),0,1)
 
+# How far an endless ride has come toward the hardest the wood gets, from 0 to 1.
+func ramp():
+	return clampf((traveled+origin)/RAMP,0,1) if endless() else 0.0
+
+# The same, for the leg being laid.
+func leg_ramp(leg):
+	return clampf((leg*LEG+origin)/RAMP,0,1) if endless() else 0.0
+
+func top_speed():
+	return TOP_SPEED*lerpf(1.0,HARD_SPEED,ramp())
+
+# Drops the leg behind the rider, moves everything back by its length, and lays a new
+# leg at the far end.
+func rebase():
+	junctions.pop_front()
+	trails.pop_front()
+	origin+=LEG
+	traveled-=LEG
+	meeting.y-=LEG
+	for o in obstacles: o[2]-=LEG
+	var drop=0
+	while drop<next_obstacle and obstacles[drop][2]<traveled-DROP_BEHIND: drop+=1
+	obstacles=obstacles.slice(drop)
+	next_obstacle-=drop
+	add_row(rows_laid)
+	rows_laid+=1
+	var leg=LEGS-1
+	link_leg(leg)
+	wall_leg(leg)
+	block_leg(leg)
+	plant_band(leg*LEG,(leg+1)*LEG)
+	straight_leg(leg)
+	obstacles.sort_custom(func(a,b): return a[2]<b[2])
+	rebases+=1
+
 # Flat out, or as good as.
 func racing():
 	return speed>=TOP_SPEED*.97
 
 # How fast the ride has been, or still can be: the best grade the clock allows.
 func live_grade():
+	# An endless ride has no clock: the gauge follows the horse's speed.
+	if endless():
+		var share=speed_share()
+		return 3 if racing() else (2 if share>=.55 else (1 if share>=.15 else 0))
 	return 3 if arcade.t<=CRIT_TIME else (2 if arcade.t<=HIT_TIME else (1 if arcade.t<=GLANCE_TIME else 0))
 
 func tier_progress(_tier):
@@ -406,6 +486,7 @@ func tier_progress(_tier):
 
 # The bar runs down to the last moment for a Crit, then for a Hit, then a Glance.
 func timer_share():
+	if endless(): return speed_share()
 	var from=0.0
 	for until in [CRIT_TIME,HIT_TIME,GLANCE_TIME]:
 		if arcade.t<=until: return (until-arcade.t)/(until-from)
@@ -425,9 +506,10 @@ func rehearse(tier):
 func update(dt,_step):
 	stumble=maxf(0,stumble-dt)
 	on_trail=off_trail(x,traveled)<RIDER
-	var goal=TOP_SPEED*REACH_FOR if on_trail else GRASS_SPEED
+	var top=top_speed()
+	var goal=top*REACH_FOR if on_trail else GRASS_SPEED
 	var rate=GATHER+arcade.skill*.012 if goal>speed else DRAG
-	if stumble<=0: speed=minf(TOP_SPEED,lerpf(speed,goal,1.0-exp(-dt*rate)))
+	if stumble<=0: speed=minf(top,lerpf(speed,goal,1.0-exp(-dt*rate)))
 	var axis=steer_axis()
 	rein=lerpf(rein,axis,1.0-exp(-dt*STICK_SMOOTH)) if arcade.down or not tilting() else axis
 	# Being thrown aside by a crash runs its course before the reins answer again.
@@ -438,6 +520,14 @@ func update(dt,_step):
 	traveled+=speed*dt
 	follow(dt)
 	meet_obstacles()
+	if endless():
+		if arcade.result>=0: return
+		# Each stretch covered scores, and the wood is laid on ahead.
+		while traveled+origin>=(beats+1)*STRETCH:
+			beats+=1
+			arcade.award(rider_canvas()+Vector2(0,12))
+		if traveled>=REBASE_AT: rebase()
+		return
 	while traveled>=(beats+1)*STRETCH and traveled<COURSE:
 		beats+=1
 		arcade.cue.emit(REWARD,1.0+mini(beats,10)*.025)
@@ -450,7 +540,7 @@ func follow(dt):
 	wind+=dt*speed/SPEED
 
 func meet_obstacles():
-	while next_obstacle<obstacles.size() and obstacles[next_obstacle][2]<=traveled+CHEST:
+	while next_obstacle<obstacles.size() and obstacles[next_obstacle][2]<=traveled+CHEST and arcade.result<0:
 		var o=obstacles[next_obstacle]
 		next_obstacle+=1
 		var rammed=absf(x-o[1])<o[3]+RIDER and stumble<=0
@@ -479,6 +569,8 @@ func crash(o):
 	if o[0]==CRATE:
 		o[5]=true
 		fx.burst(rider_canvas()-Vector2(0,50),Color("a4734a"),16,1.1,"shard")
+	# An endless ride ends at the first thing run into.
+	if endless(): arcade.stop()
 	if o[0] in [CRATE,BARREL]: return
 	# A tree or a rock stands, and throws the horse off to the side it was on.
 	var side=signf(x-o[1]) if x!=o[1] else 1.0
@@ -527,9 +619,14 @@ func draw_behind():
 func draw_score():
 	var lit=speed/TOP_SPEED*5.0
 	var color=arcade.GOLD if racing() else (arcade.MINT if speed>SPEED else arcade.CORAL)
+	# An endless ride shows the stretches covered, with the bars beside them.
+	var from=176
+	if endless():
+		arcade.text_at(arcade.score,200,92,36,arcade.MILK)
+		from=246
 	for i in 5:
 		var tall=16+i*9
-		var left=176+i*18
+		var left=from+i*18
 		arcade.box(left,119-tall,13,tall,Color(arcade.MILK,.16),4)
 		var share=clampf(lit-i,0,1)
 		if share>.08: arcade.box(left,119-tall*share,13,tall*share,color,4)

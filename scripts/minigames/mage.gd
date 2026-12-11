@@ -2,7 +2,7 @@ extends "res://scripts/minigames/minigame.gd"
 
 # Drag a gem through the board to line up three or more of a color. Gems of the mage's
 # own element count double, in a combo too.
-const GOALS=[8,16,28]
+const GOALS=[8,16,32]
 const LIMIT=9.0
 const FINISH_LENGTH=.83
 const REWARD="crystal"
@@ -23,6 +23,9 @@ var swapped=false
 var matched_gems=[]
 # The bonuses just won: where, how much and when, on the effects' clock.
 var bonuses=[]
+# What each match in a combo scored, shown where it cleared: where, how much, when, and
+# whether the mage's own element added to it.
+var popups=[]
 
 func prepare():
 	for i in 36:
@@ -32,12 +35,42 @@ func prepare():
 		gems.append(color)
 
 func time_limit():
-	return LIMIT+arcade.skill*.16
+	return level_limit()+arcade.skill*.16
 
 func on_timeout():
 	if picked>=0:
 		cascade()
+		# A last drag that cleared the level has started the clock over.
+		if arcade.endless and arcade.t<time_limit(): return
 	arcade.stop()
+
+# --- Endless Practice --------------------------------------------------------------------
+# Each level asks a Crit's worth more in a fresh clock, on the same board. Later ones ask
+# more in less time: steeply for the first few, then slowly on, up to a limit.
+const LEVEL_NEED_STEP=3
+const STEEP_LEVELS=4
+const LEVEL_NEED_MOST=58
+const LEVEL_TIME_STEP=.2
+const LEVEL_TIME_LEAST=7.5
+
+func levels():
+	return arcade.endless
+
+func level_need():
+	var steep=mini(level,STEEP_LEVELS)
+	return mini(GOALS.back()+LEVEL_NEED_STEP*steep+(level-steep),LEVEL_NEED_MOST)
+
+func level_limit():
+	return maxf(LEVEL_TIME_LEAST,LIMIT-LEVEL_TIME_STEP*level) if arcade.endless else LIMIT
+
+# Past a Hit, each drag can earn less, as in a round. In endless play, past this level's Hit.
+func finishing():
+	if not arcade.endless: return arcade.normal_reached()
+	return level_score()>=ceili(GOALS[1]*float(level_need())/GOALS.back())
+
+func timer_color():
+	if not arcade.endless: return super()
+	return arcade.GOLD if finishing() and arcade.result<0 else arcade.MINT
 
 func renders_before_start():
 	return true
@@ -106,7 +139,7 @@ func cascade():
 	combo=0
 	var fx=arcade.fx
 	# A single lucky cascade cannot skip the harder finishing swaps.
-	var credit=FINISH_SWAP_CAP if arcade.normal_reached() else SWAP_CAP
+	var credit=FINISH_SWAP_CAP if finishing() else SWAP_CAP
 	var bonus_left=BONUS_CAP
 	for round_idx in 12:
 		var group=matches()
@@ -133,7 +166,12 @@ func cascade():
 		credit-=points
 		bonus_left-=bonus
 		if bonus>0: celebrate(centroid/group.size(),bonus)
-		if points+bonus>0: arcade.award(centroid/group.size(),points+bonus)
+		if points+bonus>0:
+			var before=arcade.score
+			arcade.award(centroid/group.size(),points+bonus)
+			# The score can top out at the last goal, so show what really counted.
+			var gained=arcade.score-before
+			if gained>0: popups.append([centroid/group.size(),gained,fx.clock,bonus>0])
 		for col in 6:
 			var stack=[]
 			var holes=0
@@ -216,14 +254,21 @@ func draw():
 			p.y+=arcade.fx.fall_offset(i)
 		arcade.icon(["0","1","2","star","shield"][gems[i]],p.x,p.y,.82,arcade.MILK)
 	bonuses=bonuses.filter(func(each): return arcade.fx.clock-each[2]<BONUS_TIME)
-	for each in bonuses:
+	popups=popups.filter(func(each): return arcade.fx.clock-each[2]<BONUS_TIME)
+	for each in popups:
 		var u=(arcade.fx.clock-each[2])/BONUS_TIME
 		var grown=1.0+.5*pow(1.0-minf(1.0,u*5.0),2)
 		var fade=1.0-smoothstep(.65,1.0,u)
 		var at=each[0]-Vector2(0,34+66*(1.0-pow(1.0-u,3)))
 		at.x=clampf(at.x,110,610)
-		arcade.draw_circle(at,48*grown,Color(arcade.INK,.9*fade))
-		arcade.draw_circle(at,43*grown,Color(arcade.ELEMENT[arcade.player.e],fade))
-		arcade.text_at("+%d"%each[1],at.x,at.y+3,roundi(46*grown),Color(arcade.MILK,fade))
+		var label="+%d"%each[1]
+		# Two digits need a wider badge.
+		var wide=12.0 if each[1]>=10 else 0.0
+		# The mage's own element lights the badge in its color; any other match is ink and gold.
+		var fill=arcade.ELEMENT[arcade.player.e] if each[3] else Color("2a4a63")
+		var ink=arcade.MILK if each[3] else arcade.SUN
+		arcade.box(at.x-(48+wide)*grown,at.y-48*grown,(96+2*wide)*grown,96*grown,Color(arcade.INK,.9*fade),48*grown)
+		arcade.box(at.x-(43+wide)*grown,at.y-43*grown,(86+2*wide)*grown,86*grown,Color(fill,fade),43*grown)
+		arcade.text_at(label,at.x,at.y+3,roundi((46-wide*.5)*grown),Color(ink,fade))
 	if combo>=2:
 		arcade.text_at("×"+str(combo),360,gem_board().end.y+110,roundi(50+arcade.fx.pop*53),arcade.SUN)

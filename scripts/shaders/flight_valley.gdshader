@@ -10,6 +10,10 @@ uniform float haze_far = 900.0;
 uniform vec2 offset = vec2(0.0);
 uniform float shade_drift = 0.0;
 uniform bool cloud_shade_on = true;
+// Endless Practice slides the valley without end. Then the floor repeats every
+// `period`, in the valley's own space, blending over the last stretch of each one so
+// no seam shows. Zero leaves it as it is.
+uniform vec2 period = vec2(0.0);
 varying vec2 land;
 varying vec3 world;
 
@@ -24,9 +28,7 @@ float river_gap(vec2 p) {
 	return abs(p.y - line_z);
 }
 
-void fragment() {
-	vec2 p = land;
-	float away = distance(world, CAMERA_POSITION_WORLD);
+vec3 floor_color(vec2 p) {
 	// Broad fields in a few greens, with lighter meadows between.
 	float wide = 0.5 + 0.3 * sin(p.x * 0.021 + 1.9 * sin(p.y * 0.013)) + 0.2 * sin(p.y * 0.034 - p.x * 0.011);
 	float patch = 0.5 + 0.5 * sin(p.x * 0.083 + 2.3 * sin(p.y * 0.051)) * sin(p.y * 0.069 + p.x * 0.027);
@@ -53,7 +55,21 @@ void fragment() {
 		float cloud = smoothstep(0.62, 0.86, 0.5 + 0.5 * sin(q.x * 0.019 + 1.3 * sin(q.y * 0.017)) * sin(q.y * 0.023 - 0.6));
 		color *= 1.0 - 0.22 * cloud;
 	}
+	return color;
+}
 
+void fragment() {
+	vec2 p = land;
+	float away = distance(world, CAMERA_POSITION_WORLD);
+	vec3 color;
+	if (period == vec2(0.0)) {
+		color = floor_color(p);
+	} else {
+		float u = dot(p, period) / dot(period, period);
+		vec2 q = p - floor(u) * period;
+		float blend = smoothstep(0.7, 1.0, fract(u));
+		color = mix(floor_color(q), floor_color(q - period), blend);
+	}
 	float haze = smoothstep(haze_near, haze_far, away);
 	ALBEDO = color * (1.0 - haze);
 	EMISSION = mist * haze;

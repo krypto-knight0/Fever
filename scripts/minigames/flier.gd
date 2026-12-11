@@ -25,10 +25,18 @@ const FAN_ORIGIN=Vector2(720,726)
 const VOLLEY_RATE=2.85
 # How high the arrows arc over the straight way, in pixels.
 const VOLLEY_ARC=80.0
+# Endless Practice: gates keep coming, each a little narrower, down to this gap.
+const GATE_SPACING=360.0
+const ENDLESS_GAP=[132.0,1.6,124.0]
+# Faster past a Crit, to this many times the Crit's pace.
+const ENDLESS_PACE=[.07,1.25]
 var y=640.0
 var vy=0.0
 var flight_scroll=0.0
 var finish_y=0.0
+# The last gate's height, and how many gates there have been, for laying more.
+var gate_h=0
+var gates_made=0
 
 func prepare():
 	make_gates()
@@ -48,9 +56,29 @@ func make_gates():
 			if h+step>985 or (h-step>=398 and rng.randf()<.5): step=-step
 			# At high speed leave enough time to fall after a late flap.
 			h+=mini(step,170) if extra else step
-		items.append([552.0+i*360,h,gap,false])
+		items.append([552.0+i*GATE_SPACING,h,gap,false])
+	gate_h=h
+	gates_made=GOALS.back()
+
+# One more gate past the last, as the fast gates are laid: no dives, steps the flier
+# can fall in time, and a gap that narrows to a floor.
+func add_gate():
+	var rng=arcade.rng
+	var step=rng.randi_range(86,218)
+	if gate_h+step>985 or (gate_h-step>=398 and rng.randf()<.5): step=-step
+	gate_h+=mini(step,170)
+	var gap=maxf(ENDLESS_GAP[2],ENDLESS_GAP[0]-(gates_made-GOALS.back()+1)*ENDLESS_GAP[1])+arcade.skill*6.0
+	items.append([items.back()[0]+GATE_SPACING,gate_h,gap,false])
+	gates_made+=1
+
+# Always gates far enough ahead to fill the screen, and none long gone.
+func keep_gates_coming():
+	while items.back()[0]<1600.0: add_gate()
+	while items.size()>2 and items[0][0]< -400.0: items.pop_front()
 
 func pace():
+	if endless() and arcade.score>=GOALS[1]:
+		return 1.6*minf(1.0+ENDLESS_PACE[0]*beyond(),ENDLESS_PACE[1])
 	return tiered_pace()
 
 # A shallow opening lift gives the player time to read the first gap.
@@ -75,6 +103,7 @@ func update(dt,step):
 	track_wake(dt)
 	var distance=step*FLIGHT_SPEED
 	flight_scroll+=distance/FLIGHT_SPEED
+	if endless(): keep_gates_coming()
 	for o in items:
 		o[0]-=distance
 		if o[0]< -145: continue

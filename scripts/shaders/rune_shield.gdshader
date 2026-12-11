@@ -19,6 +19,8 @@ uniform float ring = 1.0;
 // The half to keep, as the cut's normal. Zero keeps it whole.
 uniform vec2 keep = vec2(0.0);
 uniform float fade = 1.0;
+// 0 a heater shield, 1 a heart.
+uniform int shape = 0;
 global uniform float bloom;
 varying vec2 p;
 
@@ -37,6 +39,24 @@ float shield(vec2 q) {
 	float side = (abs(q.x) - half_width) * mix(1.0, 0.72, down);
 	float top = q.y - (0.74 + 0.2 * q.x * q.x);
 	return max(max(side, top), -q.y - 0.98);
+}
+
+// Below zero inside a heart about as tall, its point at the shield's foot.
+float heart(vec2 q) {
+	vec2 h = vec2(abs(q.x), q.y + 0.95) / 1.5;
+	float d;
+	if (h.x + h.y > 1.0) {
+		d = length(h - vec2(0.25, 0.75)) - 0.35355;
+	} else {
+		vec2 a = h - vec2(0.0, 1.0);
+		vec2 b = h - 0.5 * max(h.x + h.y, 0.0);
+		d = sqrt(min(dot(a, a), dot(b, b))) * sign(h.x - h.y);
+	}
+	return d * 1.5;
+}
+
+float outline_of(vec2 q) {
+	return shape == 1 ? heart(q) : shield(q);
 }
 
 float arrow(vec2 q) {
@@ -71,7 +91,7 @@ vec2 turned(vec2 q) {
 
 void fragment() {
 	vec2 q = turned(p);
-	float d = shield(q);
+	float d = outline_of(q);
 	float soft = fwidth(p.x) * 1.2;
 	float inside = 1.0 - smoothstep(-soft, soft, d);
 	float rim = exp(-pow((d + 0.065) / 0.055, 2.0));
@@ -97,7 +117,7 @@ void fragment() {
 	alpha = max(alpha, mark * inside);
 
 	float near = 1.0 - ring;
-	float outline = exp(-pow(shield(q / (1.0 + 0.52 * ring)) / 0.028, 2.0)) * smoothstep(0.0, 0.25, near) * step(0.001, ring);
+	float outline = exp(-pow(outline_of(q / (1.0 + 0.52 * ring)) / 0.028, 2.0)) * smoothstep(0.0, 0.25, near) * step(0.001, ring);
 	color = mix(color, hot.rgb * (1.0 + 0.6 * bloom), outline * (1.0 - mark));
 	alpha = max(alpha, outline * 0.9);
 

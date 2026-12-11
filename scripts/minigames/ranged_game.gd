@@ -73,6 +73,20 @@ func prepare():
 func clock_running():
 	return held
 
+# Endless Practice keeps a clock for each shot, or target, started by its first hold.
+func time_limit():
+	return self.LIMIT
+
+# The headshots an endless run has taken so far, which sets how hard the next is.
+func streak():
+	return arcade.score if arcade.endless else 0
+
+# Endless Practice: shows the score once play starts. Before, the range button.
+func endless_score():
+	if not (arcade.endless and arcade.started): return false
+	arcade.text_at(arcade.score,198,92,40,arcade.MILK)
+	return true
+
 # A quick tap that only closed the briefing isn't the first hold, so the clock
 # goes back to waiting for one.
 func forgive_tap():
@@ -155,6 +169,7 @@ func practice_tap(p):
 	return true
 
 func draw_score():
+	if endless_score(): return
 	if arcade.practice and not arcade.started:
 		arcade.box(RANGE_BUTTON.position.x+5,RANGE_BUTTON.position.y+4,RANGE_BUTTON.size.x-6,RANGE_BUTTON.size.y-11,arcade.INK,15)
 	arcade.icon("target",178,94,.65,arcade.MILK)

@@ -21,7 +21,8 @@ var world=World.new()
 var audio=Sound.new()
 var arcade=Arcade.new()
 var roster=[2,3,5,0]
-var elements=[0,1,2,2]
+# The Archer and Healer are Colorless (Battle.COLORLESS_CLASSES).
+var elements=[0,3,3,2]
 var draft=[]
 var draft_e=[]
 var board_seed=0
@@ -92,7 +93,7 @@ var drag_unit=null
 # new graphics buffers. Drawing it again every frame, even while nothing moved, wore a
 # phone's graphics driver down until it crashed. So while the map waits for the player
 # it's only drawn again after a touch or a change, and now and then in case of a miss.
-const WAITING=["play","confirm","menu","practice","settings","over"]
+const WAITING=["play","confirm","menu","practice","settings","over","title"]
 const STAYS_AWAKE=.6
 const REST_GAP=.5
 var awake=STAYS_AWAKE
@@ -155,11 +156,16 @@ func _ready():
 	fps_label.label_settings=fps_look
 	fps_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	fps_label.size=Vector2(200,36)
+	backdrop.show_behind_parent=true
+	backdrop.tint(LoadingScreen.TINT)
+	backdrop.hide()
+	add_child(backdrop)
 	# Last among the children, so it shows over the minigames too.
 	add_child(fps_label)
 	get_window().size_changed.connect(fit_layout,CONNECT_DEFERRED)
 	if Arcade.Registry.random_variants: element_turn=randi()%Rules.COLORLESS
 	new_game()
+	if Arcade.Registry.title_screen: state="title"
 	if arcade.stage and Arcade.Registry.preloading: load_games()
 	if OS.has_feature("editor") and "--gallery" in OS.get_cmdline_user_args():
 		gallery()
@@ -170,6 +176,8 @@ func load_games():
 	loading.middle=700.0+bottom_extra*.5
 	add_child(loading)
 	await loading.cover(arcade)
+	# The menu's tiles carry on from the loading screen's as it fades.
+	backdrop_time=loading.time
 	loading.lift()
 	loading=null
 
@@ -805,10 +813,13 @@ func open_menu():
 	menu_return=state
 	state="menu"
 	draft=roster.duplicate()
-	draft_e=elements.duplicate()
+	draft_e=range(4).map(func(i): return Rules.fit_element(draft[i],elements[i]))
 	audio.fx("select")
 
+# The Squad panel's way back to the main menu, where Practice now lives.
 const PRACTICE_BUTTON=Rect2(330,349,204,74)
+# Halfway between a squad row's back (‹ at 227) and next (› at 475) arrows.
+const SQUAD_SPLIT=351.0
 const GAME_MODE_BUTTON=Rect2(246,349,74,74)
 const SETTINGS_BUTTON=Rect2(107,858,506,79)
 const SETTINGS_PANEL=Rect2(55,220,610,998)
@@ -821,11 +832,11 @@ const SETTINGS_SECTIONS=[
 	["Controls",[["switch","tap_to_start","Show mini-game intros"],["slider","gyro","Gyro steering","Gyro"]]],
 	["Graphics",[["slider","grass","Grass"],["frames","frame_rate","Frame rate"],["switch","shadows","Real-time shadows"],["switch","smooth","Smooth edges"],["switch","clouds","Cloud shade"],["switch","fps","Show frame rate"]]],
 	["Effects",[["slider","bloom","Bloom"],["slider","shake","Screen shake","Shake"],["switch","particles","Particles and trails"],["switch","blur","Blur effects"],["switch","motion_blur","Motion blur"],["switch","map_fx","Battle map effects"]]],
-	["Help",[["action","log","Export game log"]]]]
+	["Help",[["action","log","Export game log"],["note","version","Version"]]]]
 const SECTION_HEIGHT=64
 const SECTION_GAP=10
 const ITEM_GAP=8
-const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66,"action":98}
+const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66,"action":98,"note":58}
 var settings_open=0
 
 # Where each section's bar sits, with the open one's items laid out beneath it.
@@ -928,7 +939,7 @@ func settings_input(pos):
 	for entry in layout[1]:
 		if entry[1].has_point(pos): return
 	if pos.y<SETTINGS_TOP or not SETTINGS_PANEL.has_point(pos):
-		state="menu"
+		state=settings_from
 		audio.fx("select")
 
 func slide_setting(x):
@@ -938,28 +949,188 @@ func slide_setting(x):
 	if sliding=="grass" and Settings.values.grass!=before: world.apply_settings()
 	if sliding=="bloom" and Settings.values.bloom!=before: Bloom.refresh()
 
-func practice_card(k):
-	return Rect2(95+(k%2)*273,448+floori(k/2.0)*202,257,184)
+# --- Practice ----------------------------------------------------------------------
+# A row for each class, with a card for each of its games. One element button sets
+# every elemental class at once; the Archer and Healer stay Colorless. A toggle picks
+# endless play or a normal round.
+const PRACTICE_PANEL=Rect2(55,196,610,972)
+const PRACTICE_BACK=Rect2(78,224,92,84)
+# Lined up with the right-hand column of cards.
+const PRACTICE_MODE=Rect2(365,229,172,74)
+const PRACTICE_ELEMENT=Rect2(547,229,90,74)
+const PRACTICE_SETTINGS=Rect2(107,1064,506,74)
+const PRACTICE_TOP=330.0
+const PRACTICE_ROW=120.0
 
-func practice_element(k):
-	var slot=draft.find(k)
-	return draft_e[slot] if slot>=0 else k%3
+# The card for a game, in its class's row: the class's first game on the left.
+func practice_card(id):
+	var k=Arcade.Registry.class_of(id)
+	var side=Arcade.Registry.VARIANTS[k].find(id)
+	return Rect2(83+side*282,PRACTICE_TOP+k*PRACTICE_ROW,272,108)
+
+func practice_element():
+	return int(Arcade.Best.option("element",0))
+
+func practice_endless():
+	return bool(Arcade.Best.option("endless",true))
+
+# The element a class practices in: the chosen one, or Colorless for those that are.
+func practice_element_of(k):
+	return Rules.fit_element(k,practice_element())
 
 func practice_input(pos):
-	for k in 6:
-		if practice_card(k).has_point(pos):
-			# Practice never borrows a live unit, even when the draft matches.
-			var trainee=b.make_unit(k,practice_element(k),Vector2i.ZERO,false)
-			var partner=b.make_unit(0,2,Vector2i.UP,k!=5)
-			if k==5: partner.hp=5
-			state="arcade"
-			audio.arcade=true
-			audio.fx("go")
-			arcade.start(trainee,partner,true,false,Arcade.pick_game(k))
-			return
-	if pos.y<430 or not Rect2(55,320,610,790).has_point(pos):
-		state="menu"
+	if PRACTICE_BACK.has_point(pos):
+		state="title"
 		audio.fx("select")
+		return
+	if PRACTICE_MODE.grow(6).has_point(pos):
+		backdrop_wave(PRACTICE_MODE.get_center())
+		Arcade.Best.set_option("endless",not practice_endless())
+		audio.fx("step")
+		return
+	if PRACTICE_ELEMENT.grow(6).has_point(pos):
+		backdrop_wave(PRACTICE_ELEMENT.get_center())
+		Arcade.Best.set_option("element",(practice_element()+1)%Rules.COLORLESS)
+		audio.fx("step")
+		return
+	if PRACTICE_SETTINGS.has_point(pos):
+		settings_from="practice"
+		state="settings"
+		audio.fx("select")
+		return
+	for id in Arcade.GAMES.size():
+		if practice_card(id).has_point(pos):
+			backdrop_wave(practice_card(id).get_center())
+			start_practice(id)
+			return
+	if not PRACTICE_PANEL.has_point(pos):
+		state="title"
+		audio.fx("select")
+
+func start_practice(id):
+	var k=Arcade.Registry.class_of(id)
+	# Practice never borrows a live unit, even when the draft matches.
+	var trainee=b.make_unit(k,practice_element_of(k),Vector2i.ZERO,false)
+	var partner=b.make_unit(0,2,Vector2i.UP,k!=5)
+	if k==5: partner.hp=5
+	state="arcade"
+	audio.arcade=true
+	audio.fx("go")
+	arcade.start(trainee,partner,true,false,id,practice_endless())
+
+# Endless, as a loop of two rings, or a normal round, as a single one.
+func draw_mode_icon(c,endless):
+	if endless:
+		for side in [-1,1]: draw_arc(c+Vector2(side*11,0),10,0,TAU,24,INK,4.5,true)
+	else:
+		draw_arc(c,12,0,TAU,24,INK,4.5,true)
+		disk(c.x,c.y,4,INK)
+
+func draw_practice():
+	var panel=PRACTICE_PANEL
+	box(panel.position.x,panel.position.y,panel.size.x,panel.size.y,MILK,43)
+	icon("back",PRACTICE_BACK.get_center().x,PRACTICE_BACK.get_center().y,1.14,INK)
+	text_at("Practice",172,266,38,INK,1)
+	var mode=PRACTICE_MODE
+	var endless=practice_endless()
+	var pill=push_button(mode,Color("d2f1e3") if endless else Color("e2eadf"),22,false)
+	draw_mode_icon(Vector2(pill.position.x+38,pill.get_center().y),endless)
+	text_at("Endless" if endless else "Normal",pill.position.x+72,pill.get_center().y,21,INK,1)
+	var e=practice_element()
+	var chip=push_button(PRACTICE_ELEMENT,ELEMENT[e].lightened(.75),22,false)
+	icon(str(e),chip.get_center().x,chip.get_center().y,1.05,ELEMENT[e])
+	for id in Arcade.GAMES.size():
+		var card=push_button(practice_card(id),Color("e4eee8"),22,false)
+		var k=Arcade.Registry.class_of(id)
+		avatar(k,practice_element_of(k),card.position.x+50,card.get_center().y,.62)
+		text_at(Arcade.Registry.NAMES[id],card.position.x+96,card.get_center().y-16,23,INK,1)
+		var detail="Best "+str(Arcade.Best.best(id)) if endless else Rules.CLASSES[k]
+		text_at(detail,card.position.x+96,card.get_center().y+19,18,DIM,1)
+	var bar=push_button(PRACTICE_SETTINGS,Color("e2eadf"),20,false)
+	icon("gear",bar.position.x+40,bar.get_center().y+1,.8,INK)
+	text_at("Settings",bar.position.x+76,bar.get_center().y,25,INK,1)
+	text_at("›",bar.end.x-30,bar.get_center().y-3,38,DIM)
+
+# --- Main menu ---------------------------------------------------------------------
+const TITLE_BUTTONS=["Rogue","Quick Battle","Practice","Settings"]
+# Where Settings goes back to.
+var settings_from="menu"
+# The menus stand on the loading screen's glowing tiles, not on the map, which
+# isn't drawn until a battle starts.
+var backdrop=LoadingScreen.TileGrid.new()
+var backdrop_time=0.0
+# Menu buttons sink, round off and change shade while held down.
+const PRESS_TIME=.08
+var press_glow=0.0
+var press_at=Vector2(-1,-1)
+
+func on_backdrop():
+	return state in ["title","practice"] or (state=="settings" and settings_from in ["title","practice"])
+
+# The middle of the screen, which the tiles and the title center on.
+func backdrop_middle():
+	return 700.0+bottom_extra*.5
+
+func update_backdrop(dt):
+	var shown=on_backdrop()
+	backdrop.visible=shown
+	# The loading screen warms the map's shaders up, so it's drawn until then.
+	world.visible=not shown or loading!=null
+	if not shown: return
+	backdrop_time+=dt
+	backdrop.advance(backdrop_time)
+	var middle=backdrop_middle()
+	backdrop.fit(Rect2(-1440,middle-2200,3600,4400),Vector2(360,middle))
+
+# A shockwave through the tiles, from a button that was pressed.
+func backdrop_wave(at):
+	backdrop.wave(at-Vector2(360,backdrop_middle()))
+
+func pressing(r):
+	return press_glow if r.has_point(press_at) else 0.0
+
+# A button: held, it sinks onto its shadow, its corners round off and its color
+# shifts. Returns where it's drawn.
+func push_button(r,fill,radius,shadow=true):
+	var k=pressing(r)
+	var inset=r.size*.03*k
+	var drawn=Rect2(r.position+inset+Vector2(0,4*k),r.size-inset*2)
+	if shadow: box(drawn.position.x,r.position.y+6,drawn.size.x,drawn.size.y-4*k,Color(INK,.5),radius+16*k)
+	var held=fill.darkened(.14) if fill.get_luminance()>.62 else fill.lightened(.16)
+	box(drawn.position.x,drawn.position.y,drawn.size.x,drawn.size.y,fill.lerp(held,k),radius+16*k)
+	return drawn
+
+func title_button(i):
+	return Rect2(110,620+i*138+bottom_extra*.5,500,112)
+
+func title_input(pos):
+	for i in TITLE_BUTTONS.size():
+		if not title_button(i).has_point(pos): continue
+		backdrop_wave(title_button(i).get_center())
+		match i:
+			0:
+				# Rogue is still to come.
+				audio.fx("step",.8)
+			1:
+				state="play"
+				audio.fx("go")
+			2:
+				state="practice"
+				audio.fx("select")
+			3:
+				settings_from="title"
+				state="settings"
+				audio.fx("select")
+		return
+
+# Fire, lightning and water, then Settings.
+const TITLE_FILLS=[Color("ed5344"),Color("21ac72"),Color("298be7"),MILK]
+
+func draw_title():
+	text_at("Fever",360,470+bottom_extra*.5,104,MILK)
+	for i in TITLE_BUTTONS.size():
+		var drawn=push_button(title_button(i),TITLE_FILLS[i],30)
+		text_at(TITLE_BUTTONS[i],360,drawn.get_center().y,36,INK if i==3 else MILK)
 
 func battle_button(i):
 	return Rect2(98+178*i,964,168,95)
@@ -970,10 +1141,11 @@ func menu_input(pos):
 		audio.fx("step")
 		return
 	if PRACTICE_BUTTON.has_point(pos):
-		state="practice"
+		state="title"
 		audio.fx("select")
 		return
 	if SETTINGS_BUTTON.has_point(pos):
+		settings_from="menu"
 		state="settings"
 		audio.fx("select")
 		return
@@ -983,10 +1155,11 @@ func menu_input(pos):
 	for i in 4:
 		if absf(pos.y-(492+102*i))<49:
 			if pos.x>489:
-				draft_e[i]=(draft_e[i]+1)%b.element_count(draft[i])
+				draft_e[i]=Rules.next_element(draft[i],draft_e[i])
 			else:
-				draft[i]=(draft[i]+(5 if pos.x<240 else 1))%6
-				draft_e[i]%=b.element_count(draft[i])
+				# Anywhere up to halfway between the arrows goes back, the rest goes on.
+				draft[i]=(draft[i]+(5 if pos.x<SQUAD_SPLIT else 1))%6
+				draft_e[i]=Rules.fit_element(draft[i],draft_e[i])
 			audio.fx("step")
 			return
 	for i in 3:
@@ -1013,6 +1186,9 @@ func tap(pos):
 		elif absf(pos.y-687)<51:
 			board_seed+=1
 			new_game()
+		return
+	if state=="title":
+		title_input(pos)
 		return
 	if state=="practice":
 		practice_input(pos)
@@ -1146,7 +1322,8 @@ func go_back():
 		"play":
 			if inspecting!=Rules.NONE: clear_inspection()
 			else: cancel_preview()
-		"practice","settings": state="menu"
+		"practice": state="title"
+		"settings": state=settings_from
 		"menu": state=menu_return
 		"confirm": state="play"
 
@@ -1167,6 +1344,7 @@ func _input(event):
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			pressed=event.position
+			press_at=pressed
 			browsing=false
 			drag_unit=null
 			drag_path=[]
@@ -1180,7 +1358,7 @@ func _input(event):
 			if state=="moving" and walk_step and outside_plan:
 				walk_step.kill()
 				walk_step_ended.emit(false)
-			ignores_release=state not in ["play","confirm","menu","practice","settings","over"]
+			ignores_release=state not in ["play","confirm","menu","practice","settings","over","title"]
 			if state=="settings":
 				sliding=slider_at(pressed)
 				if sliding: slide_setting(pressed.x)
@@ -1239,6 +1417,9 @@ func _input(event):
 			hover=Rules.NONE
 	elif event is InputEventMouseMotion and sliding:
 		slide_setting(event.position.x)
+	elif event is InputEventMouseMotion and pointer_down and state not in ["play","moving"] and not undo_rect().has_point(pressed):
+		# A held button lets go when the finger slides off it.
+		press_at=event.position
 	elif event is InputEventMouseMotion and pointer_down and pressed_enemy:
 		var p=cell(event.position)
 		if p!=pressed_enemy.p and not paths.has(p) and best_attack(b.at(p))==Rules.NONE:
@@ -1272,6 +1453,8 @@ func _process(dt):
 	update_turn_banner()
 	fps_label.visible=Settings.values.fps
 	if fps_label.visible: fps_label.text=str(roundi(Engine.get_frames_per_second()))+" FPS"
+	update_backdrop(dt)
+	press_glow=move_toward(press_glow,1.0 if pointer_down else 0.0,dt/PRESS_TIME)
 	var tempo=arcade.music_tempo() if state=="arcade" else 1.0
 	if not is_equal_approx(audio.tracks[1].pitch_scale,tempo): audio.tracks[1].pitch_scale=tempo
 	if state=="arcade":
@@ -1334,6 +1517,9 @@ func forecast():
 		text_at(Rules.CLASSES[actor.k]+"  →  "+Rules.CLASSES[target.k],360,card_top+92,24,DIM)
 		return
 	var f=b.forecast(actor,target,preview,approach_destination)
+	if not friendly:
+		edge_badge(98,card_top+27,b.edge(actor,target))
+		edge_badge(622,card_top+27,b.edge(target,actor))
 	var a=maxi(0,actor.hp-f[1])
 	var t=clampi(target.hp+(1 if friendly else -1)*f[0],0,target.s[0])
 	text_at(str(actor.hp)+" → "+str(a),232,card_top+26,30)
@@ -1347,8 +1533,17 @@ func forecast():
 		if on:
 			box(x-57,card_top+68,114,54,INK,16)
 		var c=MILK if on else DIM
-		icon(["miss","shield","heal" if friendly else "sword","star"][i],x-21,card_top+94,.62,c)
+		icon(["miss","shield","heal" if friendly else "sword","star" if friendly else "skull"][i],x-21,card_top+94,.62,c)
 		text_at(b.power(actor,target,i),x+14,card_top+94,23,c)
+
+# Green chevrons up on a unit's portrait when its element or class has the edge over the
+# other, red ones down when it's at a disadvantage, and nothing when it's even.
+func edge_badge(x,y,edge):
+	if is_equal_approx(edge,1.0): return
+	var up=edge>1.0
+	disk(x,y,20,MILK)
+	disk(x,y,17,MINT if up else CORAL)
+	icon("edge_up" if up else "edge_down",x,y,.62,MILK)
 
 func terrain_card(tile):
 	terrain_portrait(tile,79,card_top+64)
@@ -1419,22 +1614,16 @@ func draw_menu():
 		box(SETTINGS_PANEL.position.x,SETTINGS_PANEL.position.y,SETTINGS_PANEL.size.x,SETTINGS_PANEL.size.y,MILK,43)
 		draw_settings()
 		return
-	box(55,320,610,790,MILK,43)
 	if state=="practice":
-		icon("back",126,385,1.14,INK)
-		text_at("Practice",192,385,40,INK,1)
-		for k in 6:
-			var card=practice_card(k)
-			var c=card.get_center()
-			box(card.position.x,card.position.y,card.size.x,card.size.y,Color("e4eee8"),24)
-			avatar(k,practice_element(k),c.x,c.y-23,.94)
-			text_at(Rules.CLASSES[k],c.x,c.y+51,27)
+		draw_practice()
 		return
+	box(55,320,610,790,MILK,43)
 	text_at("Squad",107,386,40,INK,1)
 	draw_game_mode_button()
-	box(330,349,204,74,Color("d2f1e3"),22)
-	shape([Vector2(354,371),Vector2(354,401),Vector2(377,386)],INK)
-	text_at("Practice",448,386,26,INK)
+	# Back to the main menu.
+	var back=push_button(Rect2(330,349,204,74),Color("d2f1e3"),22,false)
+	icon("back",back.position.x+38,back.get_center().y,.82,INK)
+	text_at("Menu",back.position.x+122,back.get_center().y,26,INK)
 	icon("close",598,384,1,DIM)
 	for i in 4:
 		var y=492+i*102
@@ -1442,17 +1631,18 @@ func draw_menu():
 		text_at("‹",227,y-3,38,DIM)
 		text_at(Rules.CLASSES[draft[i]],352,y,29)
 		text_at("›",475,y-3,38,DIM)
-		box(517,y-38,87,76,ELEMENT[draft_e[i]].lightened(.75),19)
-		icon(str(draft_e[i]),560,y,1.05,ELEMENT[draft_e[i]])
-	box(107,858,506,79,Color("e2eadf"),20)
-	icon("gear",147,897,.8,INK)
-	text_at("Settings",183,896,25,INK,1)
-	text_at("›",583,893,38,DIM)
+		var chip=push_button(Rect2(517,y-38,87,76),ELEMENT[draft_e[i]].lightened(.75),19,false)
+		icon(str(draft_e[i]),chip.get_center().x,chip.get_center().y,1.05,ELEMENT[draft_e[i]])
+	var bar=push_button(Rect2(107,858,506,79),Color("e2eadf"),20,false)
+	icon("gear",bar.position.x+40,bar.get_center().y+1,.8,INK)
+	text_at("Settings",bar.position.x+76,bar.get_center().y,25,INK,1)
+	text_at("›",bar.end.x-30,bar.get_center().y-3,38,DIM)
 	for i in 3:
 		var button=battle_button(i)
 		var muted=i==0 and board_seed==0
-		box(button.position.x,button.position.y,button.size.x,button.size.y,Color("e4ebe4") if muted else (MINT if i==2 else INK),23)
 		var p=button.get_center()
+		if muted: box(button.position.x,button.position.y,button.size.x,button.size.y,Color("e4ebe4"),23)
+		else: p=push_button(button,MINT if i==2 else INK,23,false).get_center()
 		text_at(["Previous","Replay","Next"][i],p.x,p.y,26,Color("879c9e") if muted else (INK if i==2 else MILK))
 
 func draw_switch(row,label,enabled):
@@ -1467,6 +1657,17 @@ func draw_action(row,label,detail):
 	box(row.position.x,row.position.y,row.size.x,row.size.y,MINT,20)
 	text_at(label,row.get_center().x,row.position.y+36,27)
 	text_at(detail,row.get_center().x,row.position.y+69,20)
+
+# A line that only tells something, such as which build this is.
+func draw_note(row,label,value):
+	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
+	var middle=row.get_center().y
+	text_at(label,row.position.x+23,middle-1,25,INK,1)
+	text_at(value,row.end.x-23,middle-1,25,Color("587073"),-1)
+
+func note_value(key):
+	if key=="version": return "v"+str(ProjectSettings.get_setting("application/config/version","?"))
+	return ""
 
 func draw_frame_rate(row):
 	var middle=row.get_center().y
@@ -1510,6 +1711,8 @@ func section_summary(i):
 		if item[0]=="slider":
 			var share=Settings.values[item[1]]
 			parts.append(item[3 if item.size()>3 else 2]+" "+("Off" if share==0 else str(roundi(share*100))+"%"))
+		elif item[0]=="note":
+			parts.append(note_value(item[1]))
 	return "  ".join(parts.slice(0,2))
 
 func draw_settings():
@@ -1524,6 +1727,7 @@ func draw_settings():
 			"switch": draw_switch(entry[1],item[2],Settings.values[item[1]])
 			"frames": draw_frame_rate(entry[1])
 			"action": draw_action(entry[1],item[2],log_summary())
+			"note": draw_note(entry[1],item[2],note_value(item[1]))
 func route_arrow(cells,color,offset=0.0):
 	if cells.size()<2: return
 	var points=PackedVector2Array()
@@ -1551,6 +1755,10 @@ func draw_ranges():
 func _draw():
 	brackets.clear()
 	if state=="arcade" and not arcade.entering:
+		return
+	if on_backdrop():
+		if state=="title": draw_title()
+		else: draw_menu()
 		return
 	var arrows=[]
 	if arcade.entering or state in ["play","confirm"] or (state=="moving" and actor and not actor.foe) or (state in ["menu","practice","settings"] and menu_return=="play"):
@@ -1615,6 +1823,8 @@ func _draw():
 			draw_string_outline(font,left,label,HORIZONTAL_ALIGNMENT_LEFT,-1,27,9,INK)
 			draw_string(font,left,label,HORIZONTAL_ALIGNMENT_LEFT,-1,27,a[2])
 	hud()
+	if state=="title":
+		draw_title()
 	if state in ["menu","practice","settings"]:
 		draw_menu()
 	if state=="confirm" or state=="over":
@@ -1623,13 +1833,13 @@ func _draw():
 		if state=="confirm":
 			text_at("End turn?",360,610,39)
 			for j in 2:
-				box(120+245*j,695,230,95,INK if j else Color("e2eadf"),24)
-				icon("check" if j else "close",235+j*245,743,1.1,MILK if j else INK)
+				var choice=push_button(Rect2(120+245*j,695,230,95),INK if j else Color("e2eadf"),24,false)
+				icon("check" if j else "close",choice.get_center().x,choice.get_center().y,1.1,MILK if j else INK)
 		else:
 			text_at(result,360,574,44)
 			for j in 2:
-				box(138,642+j*120,444,90,INK if not j else Color("e2eadf"),25)
-				text_at("New battle" if not j else "Squad",360,687+120*j,30,MILK if not j else INK)
+				var choice=push_button(Rect2(138,642+j*120,444,90),INK if not j else Color("e2eadf"),25,false)
+				text_at("New battle" if not j else "Squad",360,choice.get_center().y,30,MILK if not j else INK)
 	if state=="over" and history:
 		disk(BUTTON_WIDTH*.5,1320+bottom_extra,47,MILK)
 		icon("undo",BUTTON_WIDTH*.5,1320+bottom_extra,1.16,INK)
@@ -1676,6 +1886,8 @@ func gallery():
 	open_menu()
 	await snap("Squad")
 	menu_input(PRACTICE_BUTTON.get_center())
+	await snap("Title")
+	title_input(title_button(2).get_center())
 	await snap("Practice")
 	for i in 6:
 		state="arcade"

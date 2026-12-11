@@ -70,7 +70,19 @@ const RIBBON_WIDTH=.07
 const SEGMENTS=16
 const ARROW_LENGTH=.82
 const YAW=-.3
+# Endless Practice: each target has its three arrows. A headshot brings a new target
+# with the quiver full again; any other hit, or the last arrow missing, ends the run.
+# Each headshot moves targets further off, to FARTHEST, lets them stray further from
+# the line, and shortens the guide, to caps.
+const FARTHER=2.0
+const FARTHEST=58.0
+const STRAYING=.012
+const MOST_STRAY=.11
+const GUIDE_SHRINK=.02
+const LEAST_GUIDE=.28
 var view=View.new(EYE,LENS,HORIZON)
+# Whether the shot being looked over was a headshot, so a new target follows.
+var retarget=false
 var enemy=Vector3.ZERO
 var pull=Vector2.ZERO
 var pull_time=0.0
@@ -116,11 +128,19 @@ var spent=[]
 
 func prepare():
 	super()
-	var k=arcade.victim.k
 	figure_yaw=YAW
+	place_target()
+
+# Where the target stands, and the arcs that can reach it.
+func place_target():
+	var k=arcade.victim.k
 	var span=DISTANCE[1 if shot_range>2 else 0]
 	var reach=arcade.rng.randf_range(span[0],span[1])
-	var off=arcade.rng.randf_range(-1.0,1.0)*reach*STRAY
+	var stray=STRAY
+	if streak()>0:
+		reach=minf(FARTHEST,reach+streak()*FARTHER)
+		stray=minf(MOST_STRAY,STRAY+streak()*STRAYING)
+	var off=arcade.rng.randf_range(-1.0,1.0)*reach*stray
 	enemy=Vector3(BOW.x+off,HOVER if k==2 else 0.0,BOW.z-reach)
 	arrival=clampf(.55+reach*ARRIVAL_PER,ARRIVAL[0],ARRIVAL[1])
 	feet=view.project(enemy)
@@ -172,7 +192,9 @@ func guide_point(time):
 	return lens.project(flight_point(time,rise_from(pull)))
 
 func guide_time():
-	return arrival*(GUIDE_SHARE+arcade.skill*.02)
+	var share=GUIDE_SHARE
+	if streak()>0: share=maxf(LEAST_GUIDE,GUIDE_SHARE-streak()*GUIDE_SHRINK)
+	return arrival*(share+arcade.skill*.02)
 
 # Where a pull puts the arrow when it reaches the enemy.
 func arrival_point(from_pull):
@@ -220,6 +242,23 @@ func release_shot():
 func land(points,part):
 	flying=false
 	struck=part
+	if arcade.endless and points>0:
+		stuck=true
+		if part!="head":
+			# Not the head: the run ends here, with the hit shown but not counted.
+			if scene: scene.reward()
+			arcade.fx.fail(lens.project(tip))
+			arcade.cue.emit("impact",.78)
+			arcade.stop()
+			return
+		arcade.award(lens.project(tip),1)
+		# Watch it land, then a new target.
+		retarget=true
+		review=REVIEW_TIME
+		review_zoom=follow_zoom
+		review_center=follow_center
+		review_eye=lens.eye
+		return
 	if points>0:
 		stuck=true
 		arcade.award(lens.project(tip),points)
@@ -268,6 +307,19 @@ func next_shot():
 	pull=Vector2.ZERO
 	arcade.fx.history.clear()
 	if scene: scene.relax()
+	if retarget: next_target()
+
+# Endless Practice, after a headshot: a new target, three arrows and a fresh clock.
+func next_target():
+	retarget=false
+	shots_left=SHOTS
+	ghost_rise=NAN
+	ghost_time=0.0
+	spent.clear()
+	held=false
+	arcade.t=0
+	place_target()
+	if scene: scene.next_target()
 
 func update(dt,_step):
 	if review>0:
@@ -417,7 +469,8 @@ func apply_camera(canvas=arcade):
 
 func draw_score():
 	# The arrows left say it all. The range only shows on Practice's range button.
-	if arcade.practice and not arcade.started: super()
+	# An endless run shows its score instead, once it starts.
+	if not endless_score() and arcade.practice and not arcade.started: super()
 	for i in SHOTS:
 		arcade.box(250+i*11,74,6,40,arcade.MILK if i<shots_left else Color(arcade.MILK,.22),3)
 

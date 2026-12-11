@@ -12,7 +12,7 @@ const FOE_SWATCHES=[Vector3i(18,-1,-1),Vector3i(18,-1,-1),Vector3i(5,-1,-1),Vect
 const ACCENT=preload("res://scripts/shaders/unit_element.gdshader")
 static var element_materials={}
 const ATTACK=["Melee_1H_Attack_Slice_Diagonal","Melee_1H_Attack_Stab","Melee_1H_Attack_Jump_Chop","Ranged_Bow_Release","Ranged_Magic_Shoot","Ranged_Magic_Summon"]
-const LOOPS=["Idle_A","Idle_B","Skeletons_Idle","Running_A","Running_B","Running_HoldingBow","Skeletons_Walking","Jump_Idle","Ranged_Bow_Aiming_Idle","Ranged_Bow_Idle","Melee_Blocking","Cheering","Crouching"]
+const LOOPS=["Idle_A","Idle_B","Skeletons_Idle","Running_A","Running_B","Running_HoldingBow","Skeletons_Walking","Jump_Idle","Ranged_Bow_Aiming_Idle","Ranged_Bow_Idle","Melee_Blocking","Cheering","Crouching","Lie_Idle"]
 static var library:AnimationLibrary
 static var scenes={}
 var k

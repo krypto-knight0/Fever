@@ -8,7 +8,6 @@ var auras=[]
 var swing_arc
 var opponent_meshes=[]
 var opponent_flashing=false
-var meadow_blades
 # Shields of the enemy's own element's light, shared with the second infantry game.
 const RUNE=preload("res://scripts/shaders/rune_shield.gdshader")
 # Their half height, in world units, at full scale.
@@ -95,10 +94,6 @@ func place_halves():
 			look.set_shader_parameter("keep",off)
 			look.set_shader_parameter("fade",1.0-smoothstep(.35,1.0,age/HALVES_TIME))
 
-func plant_land():
-	super()
-	meadow_blades=patches[0]
-
 # Every pack effect the warrior can play, the shields of light, and the flash.
 func warm():
 	super()
@@ -132,8 +127,8 @@ func warm_runes():
 func enter():
 	super()
 	cuts.clear()
-	ground_material.set_shader_parameter("clearing",2.0)
-	ground_material.set_shader_parameter("path_end",8.0)
+	path_parameter("clearing",2.0)
+	path_parameter("path_end",8.0)
 	blur.set_shader_parameter("near_distance",16.0)
 	blur.set_shader_parameter("far_distance",80.0)
 

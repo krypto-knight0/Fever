@@ -1,6 +1,6 @@
 # Fever
 
-**Playtest 1.048** · Windows and Android · Godot 4.7.2
+**Playtest 1.061** · Windows and Android · Godot 4.7.2
 
 Fever is a tactical RPG and homage to classic mobile gaming genres. Move a squad across a grid, use terrain for cover, and play a short minigame when you attack.
 

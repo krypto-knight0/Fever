@@ -15,7 +15,7 @@ const FrostTrail=preload("res://scripts/frost_trail.gd")
 const BoltTrail=preload("res://scripts/bolt_trail.gd")
 const Bloom=preload("res://scripts/bloom.gd")
 const RING_TIME=.28
-const RING_WIDTH=1.9
+const RING_WIDTH=1.45
 # How fast the course goes by, in world units.
 const DRIFT=3.6
 const LENGTH=.8
@@ -30,8 +30,8 @@ var ring_material:StandardMaterial3D
 static var ring_picture:GradientTexture2D
 static var ring_meshes={}
 # The fire's jets. They burn this long, and reach this far.
-const JET_TIME=.34
-const JET_SIZE=Vector2(.62,1.75)
+const JET_TIME=.27
+const JET_SIZE=Vector2(.5,1.15)
 const JET_LEAN=-.3
 var jets=[]
 var held=false
@@ -124,21 +124,21 @@ func _ready():
 	ring.rotation=Vector3(.42,0,-.16)
 	add_child(ring)
 	var colors=Aura.COLORS[element]
-	var flash=part(QuadMesh.new(),Ice.halo(),1,.2,Vector2.ZERO,0,Vector2(1.5,1.5))
+	var flash=part(QuadMesh.new(),Ice.halo(),1,.2,Vector2.ZERO,0,Vector2(1.1,1.1))
 	flash.scale_amount_curve=Power.swell(.55,.4,.8)
 	flash.color_ramp=Power.ramp([Color(colors[0],.9),Color(colors[1],.5),Color(colors[1],0)],[0,.4,1])
 	match element:
 		Aura.FIRE:
 			for side in [-1,1]: add_jet(side)
-			chips(embers(),BoltTrail.material(),18,.42,Vector2(5.0,11.0),15,Vector2(.4,.9),[colors[0],colors[1],Color(colors[2],0)])
+			chips(embers(),BoltTrail.material(),12,.34,Vector2(3.6,7.5),15,Vector2(.35,.75),[colors[0],colors[1],Color(colors[2],0)])
 			# Thrown off all through the burn, and left behind.
 			parts.back().explosiveness=.4
 			parts.back().local_coords=false
 		Aura.WATER:
-			puffs(FrostTrail.cloud(),8,.46,Vector2(1.0,3.0),82,Vector2(.4,.75),Vector3(0,.4,0))
-			chips(Ice.single(),Ice.material(),15,.48,Vector2(2.6,6.2),82,Vector2(.18,.46),[Color.WHITE,Color(.75,.9,1)])
+			puffs(FrostTrail.cloud(),7,.38,Vector2(.8,2.2),82,Vector2(.32,.6),Vector3(0,.4,0))
+			chips(Ice.single(),Ice.material(),11,.4,Vector2(2.0,4.4),82,Vector2(.15,.36),[Color.WHITE,Color(.75,.9,1)])
 		_:
-			chips(embers(),BoltTrail.material(),16,.4,Vector2(3.0,7.5),85,Vector2(.7,1.5),[colors[0],colors[1],Color(colors[1],.5)])
+			chips(embers(),BoltTrail.material(),12,.34,Vector2(2.2,5.4),85,Vector2(.55,1.15),[colors[0],colors[1],Color(colors[1],.5)])
 			# The trail's own bolts, struck only when asked.
 			bolts=BoltTrail.new()
 			bolts.flying=true
@@ -214,7 +214,7 @@ func go():
 			# All round, but none straight up through the flier.
 			bolts.back=global_basis.orthonormalized()*Vector3.UP.rotated(Vector3.BACK,lerpf(.3,.7+.1*(i%2),i/6.0)*TAU)
 			bolts.last_strike=Vector3.INF
-			bolts.strike(1.35)
+			bolts.strike(.95)
 		for bolt in bolts.bolts: bolt[2]=bolts.rng.randf_range(.13,.26)
 	place_ring()
 	burn_jets()

@@ -217,6 +217,9 @@ func enter(arcade):
 	if scene.has_partner: other=cast(arcade.victim)
 	flashing=false
 	previous_tier=-1
+	# Every game's hero flashes white when hit (see update_grade_effects); a scene may
+	# swap in its own list of meshes.
+	hero_meshes=hero.find_children("*","MeshInstance3D",true,false)
 	scene.actors_ready()
 	camera.make_current()
 	show()

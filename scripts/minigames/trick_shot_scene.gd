@@ -29,6 +29,12 @@ func draw_bow():
 func relax():
 	if is_instance_valid(stage.hero): stage.hero.play("Ranged_Bow_Idle")
 
+# Endless Practice: a fresh target somewhere else down the range.
+func next_target():
+	retarget()
+	wake_target()
+	stage.other.rest()
+
 # The target stands its ground and keeps breathing while the arrow flies.
 func fired():
 	stage.hero.play("Ranged_Bow_Release",.34)

@@ -56,14 +56,42 @@ func target_spot():
 	return ground_point(ENEMY_SCREEN)
 
 func slice_size():
+	# Endless play shrinks the shields past a Crit, to a floor.
+	if endless() and arcade.normal_reached(): return maxf(ENDLESS_SMALLEST,89.0-5.0*beyond())
 	return 89.0 if arcade.normal_reached() else 115.0
+
+# Endless Practice: waves keep coming until a shield falls unbroken or the blade meets
+# a saw. Past a Crit they come quicker, bigger and with more saws.
+const ENDLESS_SMALLEST=64.0
+const ENDLESS_MOST=5
+const ENDLESS_QUICKEST=.62
+
+# How many shields the next wave holds.
+func wave_size():
+	if not endless(): return wave_sizes[spawned]
+	var extra=mini(ENDLESS_MOST-2,floori(beyond()*1.2))
+	return mini(ENDLESS_MOST,wave_sizes[spawned%wave_sizes.size()]+arcade.rng.randi_range(0,extra))
+
+# Whether the next wave brings a saw. In endless play, more and more waves do. Each
+# comes from the side away from its wave, so there's always a way to the shields.
+func wave_saws():
+	if spawned%wave_sizes.size() in [1,2,4]: return 1
+	if endless() and spawned>=wave_sizes.size() and arcade.rng.randf()<minf(.6,.25+beyond()*.15): return 1
+	return 0
+
+func spawn_gap():
+	var gap=.98 if arcade.normal_reached() else 1.16
+	if endless(): gap=maxf(ENDLESS_QUICKEST,gap-.07*beyond())
+	return gap
 
 func spawn_slice():
 	var rng=arcade.rng
-	var count=wave_sizes[spawned]
+	var count=wave_size()
 	# Generate a formation around its apex, where the player sees and cuts it.
 	var axis=Vector2.RIGHT.rotated(rng.randf_range(-1.15,1.15))
 	var spacing=rng.randf_range(119,174)
+	# A big endless wave closes ranks to fit across the screen.
+	if count>3: spacing=minf(spacing,470.0/(count-1))
 	var extent=axis.abs()*spacing*(count-1)*.5
 	var apex=Vector2(rng.randf_range(84+extent.x,636-extent.x),rng.randf_range(445,785))
 	var launch_y=1120.0 if spawned==0 else 1220.0
@@ -74,12 +102,12 @@ func spawn_slice():
 		var bend=axis.orthogonal()*rng.randf_range(-19,19)
 		var point=Vector2(apex.x-drift*rise/1015.0,launch_y)+offset+bend
 		items.append([point,Vector2(drift,-rise),rng.randi_range(0,2)])
-	if spawned in [1,2,4]:
+	if wave_saws()>0:
 		var side=1 if apex.x>360 else -1
 		var x=62 if side==1 else 658
 		items.append([Vector2(x,1230),Vector2(side*rng.randf_range(8,29),-rise+rng.randf_range(-100,60)),-1])
 	spawned+=1
-	next_spawn+=.98 if arcade.normal_reached() else 1.16
+	next_spawn+=spawn_gap()
 
 func begin_swipe(p):
 	swipe_hits=0
@@ -116,9 +144,10 @@ func slice(a,b):
 			arcade.flawless=false
 			swipe_left=0
 			combo=0
-			arcade.score=maxi(GOALS[1] if arcade.normal_reached() else 0,arcade.score-2)
+			if not endless(): arcade.score=maxi(GOALS[1] if arcade.normal_reached() else 0,arcade.score-2)
 			arcade.fx.obstacle_hit(o[0])
 			arcade.sound.emit("impact")
+			if endless(): arcade.stop()
 			break
 		swipe_hits+=1
 		combo=swipe_hits
@@ -132,17 +161,24 @@ func update(dt,_step):
 	swipe_left=maxf(0,swipe_left-dt)
 	combo_time=maxf(0,combo_time-dt)
 	SlashTrail.age(trail,dt)
-	if arcade.t>=next_spawn and spawned<wave_sizes.size():
+	if arcade.t>=next_spawn and (spawned<wave_sizes.size() or endless()):
 		spawn_slice()
 	for o in items.duplicate():
 		o[0]+=o[1]*dt+Vector2(0,507.5*dt*dt)
 		o[1].y+=dt*1015
-		if o[0].y>1410:
+		# Only on the way down: a big endless wave can rise from below the line.
+		if o[0].y>1410 and o[1].y>0:
 			if o[2]>=0:
 				arcade.flawless=false
 				combo=0
+				# A shield let fall ends an endless run.
+				if endless():
+					arcade.fx.fail(Vector2(clampf(o[0].x,60,660),1300))
+					arcade.sound.emit("impact")
+					arcade.stop()
+					return
 			items.erase(o)
-	if not items and spawned==wave_sizes.size():
+	if not items and spawned==wave_sizes.size() and not endless():
 		arcade.stop()
 
 func finish_pause():

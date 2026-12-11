@@ -47,8 +47,9 @@ const SONG=[STEADY,QUICK,PAIRS,RUSH,RUSH_PAIRS]
 # From this phrase on, some arrows point along diagonals.
 const DIAGONALS=3
 const WAYS=[Vector2.UP,Vector2.RIGHT,Vector2.DOWN,Vector2.LEFT]
-# The music and the shields speed up together with the grade.
-const PACES=[1.0,1.1,1.2,1.2]
+# The music and the shields speed up together with the grade. Even the opening runs a
+# little quick, so a perfect round takes a sure hand.
+const PACES=[1.1,1.2,1.3,1.3]
 
 # --- Cutting --------------------------------------------------------------------
 # How long before and after its beat a shield can be cut.
@@ -73,7 +74,7 @@ const FAILED=2
 const EYE=Vector3(0,2.7,5.0)
 const LENS=760.0
 const HORIZON=470.0
-const RUN=6.3
+const RUN=6.9
 # How far in front of the eye the warrior runs, and the shields are cut.
 const HERO_DEPTH=2.35
 const STRIKE_DEPTH=3.2
@@ -92,8 +93,29 @@ const ENEMY_Z=EYE.z-RUN*LAST_BEAT-ENEMY_AHEAD
 const REACH=1.5
 const BLOW_AT=.56
 
+# --- Endless Practice ---------------------------------------------------------------
+# Phrases keep coming after the song, until the first miss or wrong cut. The pace keeps
+# rising past a Crit, to a limit. The run loops through a stretch of land LOOP long, which
+# the scene makes repeat seamlessly, and the enemy keeps ENDLESS_AHEAD in front.
+const ENDLESS_SONG=[QUICK,PAIRS,RUSH,RUSH_PAIRS,RUSH,RUSH_PAIRS]
+const ENDLESS_AHEAD=24.0
+const ENDLESS_PACE=1.75
+const LOOP=33.6
+# How many beats of phrases are laid out ahead of the music.
+const PLAN_AHEAD=10.0
+
 # The phrases last played, so a new round doesn't open the same way.
 static var last_song=[]
+# Where the endless phrases have got to: the next one's first beat, the way and side the
+# last single went, the last phrase played, and how many pairs so far.
+var next_phrase=SONG_BEATS+1.0
+var plan_way=Vector2.ZERO
+var plan_side=1
+var plan_last=-1
+var pairs_made=0
+# How far the run has looped back, and where the enemy stood when it ended.
+var shift=0.0
+var enemy_z=ENEMY_Z
 var view=View.new(EYE,LENS,HORIZON)
 # The wind streams past the eye, wherever it has got to.
 var wind_view=View.new(EYE,LENS,HORIZON)
@@ -136,6 +158,40 @@ func prepare():
 					side=-side
 				add(due,side,way,-1)
 			before=each[0]
+	plan_way=way
+	plan_side=side
+	plan_last=song.back()
+
+# Lays out endless phrases until there are PLAN_AHEAD beats of them ahead of the music.
+func plan_endless():
+	var beat=(arcade.t-LEAD)/BEAT
+	while next_phrase<beat+PLAN_AHEAD: add_phrase()
+
+func add_phrase():
+	var rng=arcade.rng
+	var kind=ENDLESS_SONG[rng.randi()%ENDLESS_SONG.size()]
+	var options=range(kind.size())
+	if options.size()>1: options.erase(plan_last)
+	plan_last=options[rng.randi()%options.size()]
+	var phrase=kind[plan_last]
+	var before=-INF
+	for each in phrase:
+		var due=LEAD+(next_phrase+each[0])*BEAT
+		if each[1]:
+			var ways=pair_ways(rng)
+			pairs_made+=1
+			# Clear of the song's pairs, which are numbered by their place.
+			for s in 2: add(due,s*2-1,ways[s],1000+pairs_made)
+			plan_way=Vector2.ZERO
+		else:
+			if each[0]-before<1: plan_way=-plan_way
+			else:
+				plan_way=next_way(rng,plan_way,true)
+				plan_side=-plan_side
+			add(due,plan_side,plan_way,-1)
+		before=each[0]
+	# As in the song: four beats for a phrase with a rest in it, three for a rush.
+	next_phrase+=4.0 if kind==QUICK or kind==PAIRS else 3.0
 
 func add(due,side,way,pair):
 	items.append({"due":due,"side":side,"way":way,"pair":pair,"state":WAITING,"at":0.0,"cut":way,"finger":null})
@@ -155,6 +211,7 @@ func pair_ways(rng):
 	return [[Vector2.UP,Vector2.UP],[Vector2.DOWN,Vector2.DOWN],[Vector2.LEFT,Vector2.RIGHT],[Vector2.RIGHT,Vector2.LEFT]][rng.randi()%4]
 
 func pace():
+	if endless() and arcade.grade()==3: return minf(ENDLESS_PACE,PACES[3]+.1*beyond())
 	return PACES[arcade.grade()]
 
 func music_tempo():
@@ -182,13 +239,14 @@ func rehearse(tier):
 
 # --- The run, in the world --------------------------------------------------------
 
-# How far the warrior has run.
+# How far the warrior has run. An endless run loops back every LOOP.
 func traveled():
-	if arcade.result<0: return RUN*arcade.t
-	var landing=EYE.z-HERO_DEPTH-ENEMY_Z-REACH
+	if arcade.result<0: return RUN*arcade.t-shift
+	var landing=EYE.z-HERO_DEPTH-enemy_z-REACH
 	return lerpf(finish_run,landing,smoothstep(.04,BLOW_AT,arcade.finish_progress()))
 
 func follow():
+	if endless() and arcade.result<0: shift=floorf(RUN*arcade.t/LOOP)*LOOP
 	view.eye=EYE+Vector3(0,0,-traveled())
 
 # To one side of the enemy at the end, so the blow shows.
@@ -196,8 +254,10 @@ func hero_spot():
 	var aside=smoothstep(.1,BLOW_AT,arcade.finish_progress()) if arcade.result>=0 else 0.0
 	return Vector3(-.55*aside,0,view.eye.z-HERO_DEPTH)
 
+# An endless run's enemy keeps ahead, falling back as the warrior runs, until the end.
 func target_spot():
-	return Vector3(0,0,ENEMY_Z)
+	if endless() and arcade.result<0: return Vector3(0,0,view.eye.z-ENDLESS_AHEAD)
+	return Vector3(0,0,enemy_z)
 
 # Where a shield is, `left` seconds before its beat. They leave the enemy together
 # and spread to their own sides, over a low arc.
@@ -215,7 +275,7 @@ func ripeness(note):
 # Whether a shield has left the enemy yet.
 func thrown(note):
 	var left=note.due-arcade.t
-	return left<APPROACH and STRIKE_DEPTH+CLOSING*left<view.eye.z-ENEMY_Z
+	return left<APPROACH and STRIKE_DEPTH+CLOSING*left<view.eye.z-target_spot().z
 
 func shield_canvas(note):
 	return view.project(shield_point(note,note.due-arcade.t))
@@ -226,9 +286,13 @@ func update(dt,_step):
 	follow()
 	combo_time=maxf(0,combo_time-dt)
 	age_trails(dt)
+	if endless():
+		plan_endless()
+		# Shields long gone are forgotten, so the list stays short.
+		while items.size()>1 and items[0].state!=WAITING and arcade.t>items[0].due+1.5: items.pop_front()
 	for note in items:
 		if note.state==WAITING and arcade.t>note.due+LATE: miss(note)
-	if arcade.result<0 and items.all(func(note): return note.state!=WAITING): arcade.stop()
+	if arcade.result<0 and not endless() and items.all(func(note): return note.state!=WAITING): arcade.stop()
 
 func age_trails(dt):
 	for trail in trails: SlashTrail.age(trail,dt)
@@ -243,6 +307,8 @@ func miss(note):
 	arcade.fx.obstacle_hit(shield_canvas(note))
 	arcade.fx.quake(.7)
 	arcade.sound.emit("impact")
+	# The first miss or wrong cut ends an endless run.
+	if endless(): arcade.stop()
 
 func cut(note,way):
 	note.state=CUT
@@ -352,7 +418,8 @@ func focus_lost():
 # --- Finish --------------------------------------------------------------------------
 
 func on_stop():
-	finish_run=RUN*arcade.t
+	finish_run=RUN*arcade.t-shift
+	if endless(): enemy_z=EYE.z-finish_run-ENDLESS_AHEAD
 	fingers.clear()
 
 func advance_finish(dt):

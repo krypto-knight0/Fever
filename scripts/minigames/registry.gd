@@ -15,15 +15,21 @@ const GAMES=[
 	preload("res://scripts/minigames/spiral_dive.gd"),
 	preload("res://scripts/minigames/wild_ride.gd"),
 	preload("res://scripts/minigames/shield_rush.gd"),
+	preload("res://scripts/minigames/crossing.gd"),
+	preload("res://scripts/minigames/orb_volley.gd"),
 ]
 # The games each class chooses between. The first is its default.
-const VARIANTS=[[0,9],[1,8],[2,7],[3,6],[4],[5]]
+const VARIANTS=[[0,9],[1,8],[2,7],[3,6],[4,11],[5,10]]
 # Tests turn this off to get each class's default game every time.
 static var random_variants=true
 # Tests turn this off to play rounds without tapping past each briefing.
 static var briefings=true
 # Tests turn this off to skip the loading screen. Games then load as they're played.
 static var preloading=true
+# Tests turn this off to open straight on the map instead of the main menu.
+static var title_screen=true
+# Each game's name, for the Practice panel.
+const NAMES=["Shield Swipe","Charge","Sky Gaps","Long Shot","Gem Match","Heartbeat","Trick Shot","Spiral Dive","Wild Ride","Shield Rush","Crossing","Orb Volley"]
 # The player's choice from the Squad menu, kept between launches.
 const RANDOM=0
 const FIRST=1

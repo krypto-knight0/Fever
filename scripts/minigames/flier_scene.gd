@@ -66,6 +66,23 @@ var haze=MeshInstance3D.new()
 var blur=ShaderMaterial.new()
 var batches={}
 var planted=false
+# Endless Practice flies on without end, so it has a valley of its own that repeats
+# every LOOP_PERIOD of slide, in bands copied LOOP_COPIES times along the way it
+# slides, with the far mountains standing still behind. The classic valley hides.
+# The slide is the valley's own -x and +z, at the course's slope (Flier.FLIGHT_SLOPE).
+const LOOP_SLIDE=Vector3(-1,0,1.35)
+const LOOP_PERIOD=240.0
+const LOOP_COPIES=4
+# The bands' reach across the slide, as 1.35 x + z, and from where forest starts.
+const LOOP_ACROSS=Vector2(-1000.0,60.0)
+const LOOP_FOREST_FROM=-190.0
+const LOOP_GROUND_SIZE=Vector2(1200,1640)
+const LOOP_GROUND_CENTER=Vector3(150,VALLEY_FLOOR,-680)
+var classic_nodes=[]
+var loop_nodes=[]
+var far_range=Node3D.new()
+var classic_plane
+var loop_plane
 
 func _init():
 	sky_color=Color("8ed9ed")
@@ -140,7 +157,8 @@ func add_scenery(id,mesh,material,at,size,yaw=0.0):
 func kit_scenery(id,at,size,yaw=0.0):
 	add_scenery(id,stage.kit.geometry(id),scenery_material,at,size,yaw)
 
-func finish_scenery():
+func finish_scenery(parent=valley):
+	var made=[]
 	for entry in batches.values():
 		var batch=MultiMesh.new()
 		batch.transform_format=MultiMesh.TRANSFORM_3D
@@ -155,8 +173,10 @@ func finish_scenery():
 		node.material_override=entry[1]
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.custom_aabb=bounds.grow(130)
-		valley.add_child(node)
+		parent.add_child(node)
+		made.append(node)
 	batches.clear()
+	return made
 
 func plant_valley():
 	planted=true
@@ -165,7 +185,102 @@ func plant_valley():
 	plant_forest(rng)
 	plant_hills(rng)
 	plant_clouds(rng)
-	finish_scenery()
+	classic_nodes=finish_scenery()
+
+# --- The endless valley, planted the first time it's flown ----------------------
+
+# One period of slide, in the valley's own space: where the land repeats.
+func loop_period():
+	return -LOOP_SLIDE*LOOP_PERIOD
+
+# A point's place in the band: how far along the slide, in periods, and across it.
+func loop_spot(x,z):
+	var period=loop_period()
+	return Vector2((x*period.x+z*period.z)/period.length_squared(),LOOP_SLIDE.z*x+z)
+
+# The point at a place in the band.
+func loop_point(along,across):
+	var period=loop_period()
+	var x=(along*period.length_squared()-period.z*across)/(period.x-period.z*LOOP_SLIDE.z)
+	return Vector3(x,VALLEY_FLOOR,across-LOOP_SLIDE.z*x)
+
+# Split across the slide, so the copies out of view are skipped.
+func loop_key(id,across):
+	return id+"-"+str(clampi(int(-across/330.0),0,3))
+
+func plant_loop():
+	var rng=RandomNumberGenerator.new()
+	rng.seed=31
+	var shape=LandScene.forest_shape()
+	# Forest, sparser further off as in the classic valley.
+	var across=LOOP_FOREST_FROM
+	while across>LOOP_ACROSS.x:
+		var spacing=14.0*(1.0 if across>-420.0 else 1.5)
+		var along=0.0
+		while along<1.0:
+			var at=loop_point(along+rng.randf_range(-.01,.01),across+rng.randf_range(-4,4))
+			along+=spacing/loop_period().length()
+			var spot=loop_spot(at.x,at.z)
+			if spot.x<0.0 or spot.x>=1.0: continue
+			var wood=.5+.5*sin(at.x*.017-.4)*sin(at.z*.021+1.2)
+			if wood<rng.randf_range(.45,.8): continue
+			if absf(at.z-river_z(at.x))<16.0: continue
+			var size=rng.randf_range(6.5,9.5)
+			add_scenery(loop_key("loop-forest",spot.y),shape,shapes_material,at,Vector3(size,size*rng.randf_range(.9,1.25),size),rng.randf()*TAU)
+		# Across is 1.35 x + z, which runs 1.68 times as fast as distance.
+		across-=spacing*(.87 if across>-420.0 else 1.3)*1.68
+	for i in 26:
+		var at=loop_point(rng.randf(),rng.randf_range(-760,-280))
+		if absf(at.z-river_z(at.x))<30.0: continue
+		var size=rng.randf_range(30,60)
+		var rise=size*rng.randf_range(.6,1.0)
+		var id=HILLS[rng.randi()%HILLS.size()]
+		add_scenery(loop_key(id,at.z+LOOP_SLIDE.z*at.x),stage.kit.geometry(id),scenery_material,at+Vector3(0,-rise*.3,0),Vector3(size,rise,size),rng.randi()%6*PI/3.0)
+	var big=stage.kit.geometry("medieval/cloud_big")
+	var small=stage.kit.geometry("medieval/cloud_small")
+	for i in 12:
+		var at=loop_point(rng.randf(),rng.randf_range(-650,-260))
+		var size=rng.randf_range(22,40)
+		at.y=rng.randf_range(4,40)
+		add_scenery(loop_key("cloud-big" if i%3 else "cloud-small",at.z+LOOP_SLIDE.z*at.x),big if i%3 else small,cloud_material,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
+	var band=finish_scenery()
+	for node in band:
+		loop_nodes.append(node)
+		for k in range(1,LOOP_COPIES):
+			var copy=MultiMeshInstance3D.new()
+			copy.multimesh=node.multimesh
+			copy.material_override=node.material_override
+			copy.cast_shadow=node.cast_shadow
+			copy.custom_aabb=node.custom_aabb
+			copy.position=loop_period()*k
+			valley.add_child(copy)
+			loop_nodes.append(copy)
+	# The mountains closing the valley, too far off for the slide to show.
+	add_child(far_range)
+	far_range.rotation=Vector3(0,YAW,0)
+	for i in 26:
+		var x=lerpf(-300,460,i/25.0)+rng.randf_range(-16,16)
+		var z=-rng.randf_range(820,920)
+		var size=rng.randf_range(100,150)
+		var tall=size*rng.randf_range(.5,.7)
+		kit_scenery(MOUNTAINS[i%MOUNTAINS.size()],Vector3(x,VALLEY_FLOOR-tall*.45,z),Vector3(size,tall,size),rng.randi()%6*PI/3.0)
+	finish_scenery(far_range)
+	loop_plane=PlaneMesh.new()
+	loop_plane.size=LOOP_GROUND_SIZE
+
+# Shows the classic valley or the endless one.
+func choose_valley(looping):
+	if looping and loop_nodes.is_empty(): plant_loop()
+	if classic_plane==null: classic_plane=valley_ground.mesh
+	for node in classic_nodes: node.visible=not looping
+	for node in loop_nodes: node.visible=looping
+	far_range.visible=looping
+	valley_ground.mesh=loop_plane if looping else classic_plane
+	var center=LOOP_GROUND_CENTER if looping else VALLEY_CENTER
+	valley_ground.position=center
+	valley_material.set_shader_parameter("offset",Vector2(center.x,center.z))
+	var period=loop_period()
+	valley_material.set_shader_parameter("period",Vector2(period.x,period.z) if looping else Vector2.ZERO)
 
 # Whether a point can come into view. The view is narrow, and the valley slides
 # left and toward the camera through the round, so the right side reaches further.
@@ -227,6 +342,8 @@ func plant_clouds(rng):
 # The valley slides along the course's diagonal, level with the ground.
 func place_valley():
 	var scroll=game.flight_scroll*game.FLIGHT_SPEED*.01
+	# Each period of the endless valley looks the same as the last.
+	if arcade.endless: scroll=fposmod(scroll,LOOP_PERIOD)
 	valley.position=Basis(Vector3.UP,YAW)*Vector3(-1,0,game.FLIGHT_SLOPE)*scroll
 	valley_material.set_shader_parameter("shade_drift",arcade.t*2.2)
 	cloud_material.set_shader_parameter("drift",arcade.t*.5)
@@ -237,6 +354,7 @@ func warm():
 func enter():
 	super()
 	if not planted: plant_valley()
+	choose_valley(arcade.endless)
 	valley.rotation=Vector3(0,YAW,0)
 	for material in [valley_material,scenery_material,shapes_material,tile_material,cloud_material]:
 		material.set_shader_parameter("mist",mist_color)

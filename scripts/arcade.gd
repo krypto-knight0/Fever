@@ -34,6 +34,8 @@ var briefing=false
 var brief_time=0.0
 # Whether the press under way is the one that closed the briefing.
 var brief_press=false
+# Whether the press now down is the one that started the round, from its prompt.
+var start_press=false
 var active
 var stage
 var gauge=preload("res://scripts/result_gauge.gd").new()
@@ -46,6 +48,12 @@ var entry_time=0.0
 var finish_time=0.0
 var flourish
 var practice=false
+# Endless Practice: plays on past a Crit until the player fails. See Minigame.
+var endless=false
+const Best=preload("res://scripts/practice_best.gd")
+# The best before this run, and whether this run beat it.
+var best_before=0
+var new_best=false
 var player
 var victim
 var k=0
@@ -136,7 +144,7 @@ func end_rehearsal():
 	player=null
 	victim=null
 
-func start(u,v,practice_mode=false,from_map=false,mode=-1):
+func start(u,v,practice_mode=false,from_map=false,mode=-1,endless_mode=false):
 	if return_tween and return_tween.is_valid(): return_tween.kill()
 	returning=false
 	entering=stage!=null and from_map and not practice_mode
@@ -145,9 +153,12 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	if flourish: flourish.hide()
 	self_modulate=Color.WHITE
 	practice=practice_mode
+	endless=practice_mode and endless_mode
 	player=u
 	victim=v
 	k=u.k if mode<0 else mode
+	best_before=Best.best(k) if endless else 0
+	new_best=false
 	skill=u.s[5]
 	t=0
 	score=0
@@ -165,7 +176,7 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1):
 	active.arcade=self
 	if stage: active.scene=stage.scenes[k]
 	active.prepare()
-	GameLog.pulse("Round of "+round_name()+(", practice" if practice else ""))
+	GameLog.pulse("Round of "+round_name()+(", endless practice" if endless else (", practice" if practice else "")))
 	show()
 	if stage:
 		var width=clampi(roundi(720*get_viewport_transform().get_scale().x),360,720)
@@ -186,7 +197,7 @@ func round_name():
 	return active.get_script().resource_path.get_file().get_basename()+", element "+str(player.e)
 
 func restart_practice():
-	start(player,victim,true,false,k)
+	start(player,victim,true,false,k,endless)
 	# They read it a moment ago, and a retry should be one tap from playing.
 	briefing=false
 
@@ -239,13 +250,15 @@ func grade():
 	for threshold in goals():
 		if score>=threshold:
 			g+=1
-	return g if flawless else mini(g,2)
+	# An endless run ends on a failure, so nothing is held back for one.
+	return g if flawless or endless else mini(g,2)
 
 func stop(g=-1):
 	if result!=-1:
 		return
-	result=grade() if g<0 else g
-	GameLog.note("Ended "+round_name()+" at "+str(snappedf(t,.1))+" s, score "+str(score)+", "+RESULT_NAMES[result])
+	result=grade() if g<0 or endless else g
+	if endless: new_best=Best.record(k,score)
+	GameLog.note("Ended "+round_name()+" at "+str(snappedf(t,.1))+" s, score "+str(score)+", "+RESULT_NAMES[result]+(", new best" if new_best else ""))
 	if stage: active.scene.conclude()
 	pause_time=active.finish_pause()
 	active.on_stop()
@@ -294,7 +307,7 @@ func award(p,n=1):
 	if result>=0:
 		return
 	var previous=grade()
-	score=mini(goals().back(),score+n)
+	score=score+n if endless else mini(goals().back(),score+n)
 	flash=.25
 	pulse_col=MINT
 	cue.emit(active.REWARD,active.score_pitch())
@@ -304,7 +317,12 @@ func award(p,n=1):
 	if grade()>previous:
 		fx.ding()
 		active.on_grade_up()
-	if score==goals().back():
+	if endless:
+		if best_before>0 and score>best_before and score-n<=best_before:
+			fx.ding()
+			cue.emit("point",1.6)
+		active.check_level()
+	elif score==goals().back():
 		stop()
 
 func end_briefing():
@@ -367,6 +385,7 @@ func _input(event):
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if active.ignores_press(): return
+			start_press=not started
 			begin_round()
 			brief_press=closing
 			swiped=false
@@ -488,6 +507,9 @@ func _draw():
 	if practice and not started and not briefing:
 		box(53,1244,614,98,NAVY,33)
 		text_at(cue_text(),360,1291,29,MILK)
+		if endless and best_before>0:
+			box(250,1176,220,56,Color(NAVY,.86),28)
+			text_at("Best "+str(best_before),360,1204,25,SUN)
 	if practice and result>=0:
 		var age=.17-pause_time
 		if age<=0: return
@@ -505,7 +527,13 @@ func _draw():
 		box(112,618+offset,496,157,MILK,42)
 		disk(211,696+offset,49,accent)
 		icon(active.result_icon(result),212,696+offset,1.46+.25*sin(progress*PI),INK)
-		text_at(RESULT_NAMES[result],414,691+offset,46,INK)
+		if endless:
+			# The run's score, and how it stands against the best.
+			text_at(str(score),414,668+offset,54,INK)
+			if new_best: text_at("New best!",414,728+offset,27,Color("c98a00"))
+			else: text_at("Best "+str(best_before),414,728+offset,25,DIM)
+		else:
+			text_at(RESULT_NAMES[result],414,691+offset,46,INK)
 		box(112,815,236,96,MILK,25)
 		box(372,815,236,96,MINT,25)
 		text_at("Practice",230,863,28,INK)

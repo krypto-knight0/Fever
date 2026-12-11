@@ -19,6 +19,31 @@ func geometry(id):
 	if id=="glow":
 		meshes[id]=glow_mesh()
 		return meshes[id]
+	if id=="log":
+		meshes[id]=log_mesh()
+		return meshes[id]
+	if id=="raft":
+		meshes[id]=raft_mesh()
+		return meshes[id]
+	if id=="stone":
+		# A low, faceted grey stone, half sunk in the ground.
+		var lump=SphereMesh.new()
+		lump.radial_segments=7
+		lump.rings=3
+		lump.radius=.5
+		lump.height=1.0
+		var grey=StandardMaterial3D.new()
+		grey.albedo_color=Color("a39d92")
+		grey.roughness=.92
+		lump.material=grey
+		meshes[id]=lump
+		return meshes[id]
+	if id=="orb":
+		var ball=SphereMesh.new()
+		ball.radial_segments=20
+		ball.rings=10
+		meshes[id]=ball
+		return meshes[id]
 	var scene=load(path_of(id)).instantiate()
 	var part=scene if scene is MeshInstance3D else scene.find_children("*","MeshInstance3D",true,false)[0]
 	var mesh=part.mesh
@@ -192,12 +217,74 @@ func stakes_mesh():
 	mesh.surface_set_material(0,m)
 	return mesh
 
+# A felled trunk afloat: bark along x, pale cut ends and a snapped-off branch. Two
+# units long and .6 thick, centered on its middle.
+const CUT=Color("d9b583")
+func log_mesh():
+	var tool=SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var along_x=Basis(Vector3.FORWARD,PI/2)
+	var trunk=CylinderMesh.new()
+	trunk.top_radius=.3
+	trunk.bottom_radius=.3
+	trunk.height=2.0
+	trunk.radial_segments=9
+	trunk.rings=1
+	append_colored(tool,trunk,BARK,Transform3D(along_x,Vector3.ZERO))
+	for end in [-1,1]:
+		var face=CylinderMesh.new()
+		face.top_radius=.26
+		face.bottom_radius=.26
+		face.height=.03
+		face.radial_segments=9
+		face.rings=1
+		append_colored(tool,face,CUT,Transform3D(along_x,Vector3(end*1.0,0,0)))
+	var stub=CylinderMesh.new()
+	stub.top_radius=.04
+	stub.bottom_radius=.08
+	stub.height=.36
+	stub.radial_segments=6
+	stub.rings=1
+	append_colored(tool,stub,BARK,Transform3D(Basis(Vector3.BACK,-.7),Vector3(.45,.3,.05)))
+	return vertex_colored(tool)
+
+# A raft of planks on two cross beams. One unit square and .2 deep.
+func raft_mesh():
+	var tool=SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 5:
+		var plank=BoxMesh.new()
+		plank.size=Vector3(.18,.09,1.0-.06*(i%2))
+		append_colored(tool,plank,WOOD if i%2 else WOOD.lightened(.12),Transform3D(Basis.IDENTITY,Vector3(-.4+.2*i,.05,0)))
+	for z in [-.32,.32]:
+		var beam=BoxMesh.new()
+		beam.size=Vector3(1.0,.09,.12)
+		append_colored(tool,beam,BARK,Transform3D(Basis.IDENTITY,Vector3(0,-.04,z)))
+	var mesh=vertex_colored(tool)
+	# Thin planks leaning in a low sun catch their own shadow in diagonal stripes; the
+	# raft's own contact shadow is enough.
+	mesh.surface_get_material(0).disable_receive_shadows=true
+	return mesh
+
+static func vertex_colored(tool):
+	var mesh=tool.commit()
+	var m=StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo=true
+	m.roughness=.9
+	mesh.surface_set_material(0,m)
+	return mesh
+
 static func append_colored(tool,primitive,color,transform):
 	var arrays=primitive.get_mesh_arrays()
 	var points=arrays[Mesh.ARRAY_VERTEX]
+	var normals=arrays[Mesh.ARRAY_NORMAL]
 	var indices=arrays[Mesh.ARRAY_INDEX]
+	var turn=transform.basis.inverse().transposed()
 	for i in indices:
 		tool.set_color(color)
+		# The primitive's own normals keep box faces flat: smoothing them across the
+		# corners streaks light and shadow diagonally over flat planks.
+		tool.set_normal((turn*normals[i]).normalized())
 		tool.add_vertex(transform*points[i])
 
 func finish(color):
@@ -206,6 +293,7 @@ func finish(color):
 		m.albedo_color=color
 		m.roughness=.64
 		m.metallic=.04
+		if color.a<1.0: m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 		finishes[color]=m
 	return finishes[color]
 

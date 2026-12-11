@@ -31,6 +31,15 @@ func fired():
 func relax():
 	if is_instance_valid(stage.hero): stage.hero.play("Ranged_Bow_Idle")
 
+# Endless Practice: the next shot. The enemy shakes off the last arrow and walks on.
+func next_target():
+	relax()
+	retarget()
+	var other=stage.other
+	other.process_mode=Node.PROCESS_MODE_INHERIT
+	if other.k==1 or other.k==2: other.move()
+	else: other.play("Skeletons_Walking",.84)
+
 func reward():
 	stage.other.process_mode=Node.PROCESS_MODE_INHERIT
 	stage.other.play("Hit_B",.42)

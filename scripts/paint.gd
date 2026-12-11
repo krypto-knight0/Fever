@@ -108,6 +108,20 @@ func icon(id,x,y,s=1.0,col=INK):
 			for p in [Vector2.ZERO,Vector2(14,-14)]:
 				var z=16 if p==Vector2.ZERO else 6
 				shape([p+Vector2(-z,0),p+Vector2(-z*.28,-z*.28),p+Vector2(0,-z*1.27),p+Vector2(z*.28,-z*.28),p+Vector2(z,0),p+Vector2(z*.28,z*.28),p+Vector2(0,z*1.27),p+Vector2(-z*.28,z*.28)],col)
+		"skull":
+			# Drawn in outline, with solid eyes, so it reads on any background.
+			draw_arc(Vector2(0,-3),15,PI*.78,PI*2.22,28,col,4,true)
+			stroke([Vector2(-11.5,6.6),Vector2(-8,12),Vector2(-8,18),Vector2(8,18),Vector2(8,12),Vector2(11.5,6.6)],col,4)
+			for tooth in [-3,3]:
+				stroke([Vector2(tooth,13),Vector2(tooth,18)],col,2.5)
+			disk(-6,-1,4.8,col)
+			disk(6,-1,4.8,col)
+			shape([Vector2(-2.6,9),Vector2(0,4),Vector2(2.6,9)],col)
+		"edge_up","edge_down":
+			# Double chevrons for an element or class advantage, or a disadvantage.
+			var d=-1 if id=="edge_up" else 1
+			for j in [-6,6]:
+				stroke([Vector2(-11,j-5*d),Vector2(0,j+5*d),Vector2(11,j-5*d)],col,4.5)
 		"shield","ward":
 			var pts=[Vector2(-15,-12),Vector2(0,-18),Vector2(15,-12),Vector2(14,4),Vector2(9,12),Vector2(0,19),Vector2(-9,12),Vector2(-14,4),Vector2(-15,-12)]
 			stroke(pts,col,4)
