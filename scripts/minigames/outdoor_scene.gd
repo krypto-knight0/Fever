@@ -31,6 +31,23 @@ func build():
 	sky.custom_aabb=AABB(Vector3.ONE*-9000,Vector3.ONE*18000)
 	add_child(sky)
 
+# Clouds near enough to fly past: the same painted ones, on cards that face the camera.
+static var card_mesh
+static func cloud_card():
+	if not card_mesh:
+		card_mesh=QuadMesh.new()
+		card_mesh.size=Vector2(4.4,2.2)
+	return card_mesh
+
+func card_material(curved):
+	var material=ShaderMaterial.new()
+	material.shader=preload("res://scripts/shaders/cloud_card.gdshader")
+	material.set_shader_parameter("cards",preload("res://art/sky/cloud_cards.png"))
+	material.set_shader_parameter("shadow",cloud_shadow)
+	material.set_shader_parameter("light",cloud_light)
+	material.set_shader_parameter("curved",curved)
+	return material
+
 func enter():
 	for material in scenery:
 		material.set_shader_parameter("mist",mist_color)

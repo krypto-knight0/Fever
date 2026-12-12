@@ -13,6 +13,7 @@ const RANGE_Y = .024
 const PEAKS = ["nature/Rock_1_J_Color1","nature/Rock_1_L_Color1","nature/Rock_1_M_Color1"]
 const Actor=preload("res://scripts/kay_actor.gd")
 const GrassField=preload("res://scripts/grass_field.gd")
+const BOSS_SIZE=1.35
 var data
 var actors={}
 var kit=preload("res://scripts/kits.gd").new()
@@ -232,7 +233,7 @@ func sync():
 		var a=actors[i]
 		a[0].visible=u.hp>0
 		a[0].position=point(u.p)
-		a[1].scale=Vector3.ONE*[.325,.295,.34,.35,.31,.34][u.k]
+		a[1].scale=Vector3.ONE*[.325,.295,.34,.35,.31,.34][u.k]*(BOSS_SIZE if u.get("boss",false) else 1.0)
 		a[1].set_spent(u.spent)
 
 func range_edges(cells,color,height):

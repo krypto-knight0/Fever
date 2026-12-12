@@ -10,6 +10,9 @@ const FADE=.35
 const WAVE_TIME=.42
 const TINT=Color("2264c8")
 const BAR=Rect2(130,790,460,26)
+# The main menu shows it in the same place.
+const LOGO=preload("res://art/title.svg")
+const LOGO_AT=Rect2(0,112,720,490)
 # The map draws behind it for this many frames, each way, before it lifts.
 const SETTLE_FRAMES=5
 var grid=TileGrid.new()
@@ -94,7 +97,7 @@ func _draw():
 		draw_set_transform(Vector2(0,middle-700.0))
 		var mark=DIM.lerp(MILK,smoothstep(0.0,.6,lit[i]))
 		draw_icon(CLASS_ICONS[i],x,y,mark)
-	text_at("Fever",360,560,104,MILK)
+	draw_texture_rect(LOGO,LOGO_AT,false)
 	box(BAR.position.x,BAR.position.y,BAR.size.x,BAR.size.y,INK,13)
 	var fill=(BAR.size.x-8)*shown
 	if fill>=18: box(BAR.position.x+4,BAR.position.y+4,fill,BAR.size.y-8,SUN,9)

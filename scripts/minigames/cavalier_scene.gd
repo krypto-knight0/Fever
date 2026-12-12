@@ -136,7 +136,6 @@ func plant_land():
 	rng.seed=41
 	plant_valley(rng)
 	plant_hills(rng)
-	plant_clouds(rng)
 	plant_grass()
 	finish_scenery()
 
@@ -200,14 +199,6 @@ static func ridge_shape():
 	var mesh=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return mesh
-
-func plant_clouds(rng):
-	var big=stage.kit.geometry("medieval/cloud_big")
-	var small=stage.kit.geometry("medieval/cloud_small")
-	for i in 18:
-		var at=Vector3(rng.randf_range(-320,320),rng.randf_range(45,110),-rng.randf_range(180,520))
-		var size=rng.randf_range(16,34)
-		add_scenery("cloud-big" if i%3 else "cloud-small",big if i%3 else small,cloud_material,false,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
 
 # Knee-high grass on both verges. The patches slide with the road each frame.
 func plant_grass():

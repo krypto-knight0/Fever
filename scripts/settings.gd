@@ -2,10 +2,14 @@ extends RefCounted
 
 # The player's choices, kept between launches. The graphics all start on, so only
 # a phone that needs the help looks any different.
-const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"gyro":.5,"tap_to_start":true,"fps":false,"frame_rate":1,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true,"shake":.5,"bloom":.5,"motion_blur":true}
+const DEFAULTS={"music":.5,"effects":.5,"grass":1.0,"gyro":.5,"invert_x":false,"invert_y":false,"minigames":2,"tap_to_start":true,"fps":false,"frame_rate":1,"map_fx":true,"blur":true,"shadows":true,"smooth":true,"clouds":true,"particles":true,"shake":.5,"bloom":.5,"motion_blur":true}
 # Low, Medium and High run at half, all and one and a half of the screen's own rate.
 const FRAME_RATES=["Low","Med","High"]
 const FRAME_SHARES=[.5,1.0,1.5]
+# How hard the minigames are. Off skips them: an attack is a Hit, or for
+# the player, a Crit or a Glance by luck.
+const MINIGAMES=["Off","Easy","Normal"]
+const CHOICES={"frame_rate":FRAME_RATES,"minigames":MINIGAMES}
 const FALLBACK_HZ=60.0
 const SLIDERS=["music","effects","grass","gyro","shake","bloom"]
 const SLIDER_STEP=.05
@@ -25,7 +29,10 @@ static func load_saved():
 		if saved is bool and DEFAULTS[key] is float: saved=DEFAULTS[key] if saved else 0.0
 		if typeof(saved)==typeof(DEFAULTS[key]): values[key]=saved
 	for key in SLIDERS: values[key]=clampf(values[key],0.0,1.0)
-	values.frame_rate=clampi(values.frame_rate,0,FRAME_RATES.size()-1)
+	for key in CHOICES: values[key]=clampi(values[key],0,CHOICES[key].size()-1)
+
+static func plays_minigames():
+	return values.minigames>0
 
 static func screen_hz():
 	var hz=DisplayServer.screen_get_refresh_rate()
@@ -57,6 +64,10 @@ static func loudness(base_db,share):
 # 100% steers as far with half the tilt, and Off leaves only the touch stick.
 static func tilt_gain():
 	return values.gyro*2.0
+
+# Which way a tilt steers, across and up or down.
+static func tilt_way():
+	return Vector2(-1 if values.invert_x else 1,-1 if values.invert_y else 1)
 
 # How hard the camera shakes. 50% is the feel the game was tuned at.
 static func shake_gain():

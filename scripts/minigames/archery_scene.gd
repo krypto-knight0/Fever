@@ -45,7 +45,6 @@ func plant_land():
 	plant_groves(rng)
 	plant_backdrop(rng)
 	plant_hills(rng)
-	plant_clouds(rng)
 	plant_grass()
 	finish_scenery()
 
@@ -105,14 +104,6 @@ func plant_hills(rng):
 		var size=rng.randf_range(60,100)*(1.0-.35*absf(x)/330.0)
 		var tall=size*rng.randf_range(.55,.8)
 		kit_scenery(MOUNTAINS[i%MOUNTAINS.size()],false,Vector3(x,-tall*.45,z),Vector3(size,tall,size),rng.randi()%6*PI/3.0)
-
-func plant_clouds(rng):
-	var big=stage.kit.geometry("medieval/cloud_big")
-	var small=stage.kit.geometry("medieval/cloud_small")
-	for i in 18:
-		var at=Vector3(rng.randf_range(-260,260),rng.randf_range(40,95),-rng.randf_range(140,420))
-		var size=rng.randf_range(14,30)
-		add_scenery("cloud-big" if i%3 else "cloud-small",big if i%3 else small,cloud_material,false,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
 
 # Knee-high grass over the whole meadow, out to the forest wall, under the groves
 # too. The blade shader keeps it off the round's path and clearing.

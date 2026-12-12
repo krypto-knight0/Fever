@@ -98,7 +98,7 @@ func renders_before_start():
 	return true
 
 func music_tempo():
-	return healer_tempo() if arcade.started else 1.0
+	return healer_tempo()*arcade.ease_pace() if arcade.started else 1.0
 
 func score_pitch():
 	return [1.0,1.125,1.25,1.5][(next_beat-1)%4]

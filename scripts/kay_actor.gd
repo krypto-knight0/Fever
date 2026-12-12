@@ -142,6 +142,16 @@ func mount():
 	rig.position=Vector3(0,.76,-.12)
 	rig.scale=Vector3.ONE*.85
 
+# Leaves the rider on foot.
+func dismount():
+	if not horse: return
+	horse.free()
+	horse=null
+	gallop=null
+	horse_rest_pose.clear()
+	rig.position=Vector3.ZERO
+	rig.scale=Vector3.ONE
+
 func plumage():
 	var white=finish("fff5da" if not foe else "d6bdea")
 	for sign_x in [-1,1]:

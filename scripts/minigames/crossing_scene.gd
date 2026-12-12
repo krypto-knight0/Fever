@@ -321,7 +321,8 @@ func new_field():
 
 func actors_ready():
 	stage.hero.play("Idle_B")
-	# The comrade lies wounded until healed.
+	# The comrade lies wounded until healed, and a Cavalier without their horse.
+	stage.other.dismount()
 	stage.other.play("Lie_Idle")
 
 func render():
@@ -517,7 +518,7 @@ func place_hero():
 func place_comrade():
 	var spot=game.comrade_spot()
 	# Lying across the view, so the whole of them shows past the barricade.
-	pose_figure(stage.other,spot,PI*.5+.25,.55*(.83 if stage.other.k==1 else 1.0))
+	pose_figure(stage.other,spot,PI*.5+.25,.55)
 	contact_shadow(spot,1.1,.9)
 
 # --- What the rules tell it ----------------------------------------------------------------

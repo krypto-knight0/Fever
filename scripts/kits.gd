@@ -60,7 +60,7 @@ func geometry(id):
 # The file a model comes from.
 static func path_of(id):
 	var source="tower-defense"
-	if id in ["tree","tree-pine","flowers","grass","mushrooms","stones","crate-strong","block-grass","block-grass-large-tall","block-grass-overhang-large-tall","jewel","heart","star","saw","fence-straight","rocks","trap-spikes","trap-spikes-large","spike-block-wide"]:
+	if id in ["tree","tree-pine","flowers","grass","mushrooms","stones","crate-strong","block-grass","block-grass-large-tall","block-grass-overhang-large-tall","jewel","heart","star","saw","fence-straight","rocks","trap-spikes","trap-spikes-large","spike-block-wide","chest"]:
 		source="platformer"
 	elif id.begins_with("shape-") or id=="column-rounded":
 		source="prototype"

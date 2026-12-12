@@ -61,7 +61,7 @@ var shapes_material=ShaderMaterial.new()
 # The near tiles and trees: the map's palette, misting over sooner than the valley,
 # so each row back is paler.
 var tile_material=ShaderMaterial.new()
-var cloud_material=ShaderMaterial.new()
+var cloud_material
 var haze=MeshInstance3D.new()
 var blur=ShaderMaterial.new()
 var batches={}
@@ -132,10 +132,7 @@ func build_valley():
 	tile_material.set_shader_parameter("haze_near",14.0)
 	tile_material.set_shader_parameter("haze_far",130.0)
 	tile_material.set_shader_parameter("palette",preload("res://art/medieval/hexagons_medieval.png"))
-	cloud_material.shader=preload("res://scripts/shaders/range_cloud.gdshader")
-	cloud_material.set_shader_parameter("shadow",cloud_shadow)
-	cloud_material.set_shader_parameter("light",cloud_light)
-	cloud_material.set_shader_parameter("sun_direction",Vector3(.6,.45,-.65))
+	cloud_material=card_material(false)
 	# Softens the valley over the whole screen, leaving the course sharp.
 	haze.mesh=QuadMesh.new()
 	haze.mesh.size=Vector2(2,2)
@@ -236,13 +233,11 @@ func plant_loop():
 		var rise=size*rng.randf_range(.6,1.0)
 		var id=HILLS[rng.randi()%HILLS.size()]
 		add_scenery(loop_key(id,at.z+LOOP_SLIDE.z*at.x),stage.kit.geometry(id),scenery_material,at+Vector3(0,-rise*.3,0),Vector3(size,rise,size),rng.randi()%6*PI/3.0)
-	var big=stage.kit.geometry("medieval/cloud_big")
-	var small=stage.kit.geometry("medieval/cloud_small")
 	for i in 12:
 		var at=loop_point(rng.randf(),rng.randf_range(-650,-260))
 		var size=rng.randf_range(22,40)
 		at.y=rng.randf_range(4,40)
-		add_scenery(loop_key("cloud-big" if i%3 else "cloud-small",at.z+LOOP_SLIDE.z*at.x),big if i%3 else small,cloud_material,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
+		add_scenery(loop_key("cloud",at.z+LOOP_SLIDE.z*at.x),cloud_card(),cloud_material,at,Vector3.ONE*size*rng.randf_range(.36,.5),rng.randf()*TAU)
 	var band=finish_scenery()
 	for node in band:
 		loop_nodes.append(node)
@@ -329,15 +324,13 @@ func plant_hills(rng):
 
 # A few low clouds over the valley, below the painted ones.
 func plant_clouds(rng):
-	var big=stage.kit.geometry("medieval/cloud_big")
-	var small=stage.kit.geometry("medieval/cloud_small")
 	for i in 16:
 		var z=-rng.randf_range(260,650)
 		var x=rng.randf_range(-170,300)
 		if not in_view(x,z,40.0): continue
 		var size=rng.randf_range(22,40)
 		var at=Vector3(x,rng.randf_range(4,40),z)
-		add_scenery("cloud-big" if i%3 else "cloud-small",big if i%3 else small,cloud_material,at,Vector3(size,size*rng.randf_range(.6,.9),size)*.56,rng.randf()*TAU)
+		add_scenery("cloud",cloud_card(),cloud_material,at,Vector3.ONE*size*rng.randf_range(.36,.5),rng.randf()*TAU)
 
 # The valley slides along the course's diagonal, level with the ground.
 func place_valley():
@@ -372,11 +365,9 @@ func enter():
 	trails.basis=camera.basis.scaled_local(Vector3(scale_xy,scale_xy,1))
 	trails.visible=Settings.values.particles
 	patch_blades.visible_instance_count=Settings.blades(patch_blades.instance_count)
-	# The clouds light up toward the painted sun. The map's sun leans from its
-	# side of the sky round toward the camera, high up, so the faces turned to
-	# the player stay lit and shadows fall back and away from the sun.
+	# The map's sun leans from the painted one's side of the sky round toward the camera,
+	# high up, so the faces turned to the player stay lit and shadows fall back and away.
 	var sun=painted_sun(game.FLIGHT_DISTANCE)
-	cloud_material.set_shader_parameter("sun_direction",sun)
 	stage.light_source.shadow_enabled=Settings.values.shadows
 	stage.light_source.light_energy=Settings.sun_energy(.7)
 	shine_from(over_shoulder(sun))

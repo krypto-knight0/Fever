@@ -16,12 +16,10 @@ const ROCKS=["nature/Rock_1_J_Color1","nature/Rock_1_L_Color1","nature/Rock_1_M_
 const MAP_TREES=["medieval/tree_single_A","medieval/tree_single_B"]
 var scenery_material=ShaderMaterial.new()
 var shapes_material=ShaderMaterial.new()
-var cloud_material=ShaderMaterial.new()
 var blade=ShaderMaterial.new()
 var haze=MeshInstance3D.new()
 var blur=ShaderMaterial.new()
 var batches={}
-var cloud_nodes=[]
 var planted=false
 var shadows=[]
 var shadow_mesh=PlaneMesh.new()
@@ -53,9 +51,6 @@ func build():
 		material.shader=preload("res://scripts/shaders/range_scenery.gdshader")
 	scenery_material.set_shader_parameter("palette",preload("res://art/medieval/hexagons_medieval.png"))
 	shapes_material.set_shader_parameter("painted",false)
-	cloud_material.shader=preload("res://scripts/shaders/range_cloud.gdshader")
-	cloud_material.set_shader_parameter("shadow",cloud_shadow)
-	cloud_material.set_shader_parameter("light",cloud_light)
 	blade.shader=preload("res://scripts/shaders/map_grass_blade.gdshader")
 	blade.set_shader_parameter("haze",0.0)
 	# Softens whatever lies far off, over the whole screen.
@@ -100,7 +95,6 @@ func finish_scenery(parent=self):
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if entry[2] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.custom_aabb=bounds.grow(120)
 		parent.add_child(node)
-		if entry[1]==cloud_material: cloud_nodes.append(node)
 	batches.clear()
 
 # Subclasses add their scenery here, then call finish_scenery().
@@ -297,11 +291,10 @@ func enter():
 		plant_land()
 	sky_material.set_shader_parameter("dome",true)
 	sky_material.set_shader_parameter("sun_direction",sun_direction)
-	cloud_material.set_shader_parameter("sun_direction",sun_direction)
 	for material in [scenery_material,shapes_material]:
 		material.set_shader_parameter("haze_near",haze_near)
 		material.set_shader_parameter("haze_far",haze_far)
-	for material in [scenery_material,shapes_material,cloud_material]:
+	for material in [scenery_material,shapes_material]:
 		material.set_shader_parameter("mist",mist_color)
 	blade.set_shader_parameter("cloud_shade",Settings.values.clouds)
 	grass_reach_seen=-1.0
@@ -334,7 +327,6 @@ func render():
 	frame_camera()
 	shadow_used=0
 	sky_material.set_shader_parameter("drift",breeze())
-	cloud_material.set_shader_parameter("drift",arcade.t*.6)
 	place_scene()
 	level_grass()
 	for i in range(shadow_used,shadows.size()): shadows[i].visible=false

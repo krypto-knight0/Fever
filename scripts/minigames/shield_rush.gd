@@ -215,7 +215,7 @@ func pace():
 	return PACES[arcade.grade()]
 
 func music_tempo():
-	return pace() if arcade.started and arcade.result<0 else 1.0
+	return arcade.pace_multiplier() if arcade.started and arcade.result<0 else 1.0
 
 func on_round_begin():
 	arcade.on_beat_start.emit()

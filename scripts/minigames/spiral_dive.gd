@@ -353,18 +353,22 @@ func read_gravity():
 	return gravity.normalized() if gravity.length_squared()>=1.0 else Vector3.ZERO
 
 # People hold phones at all sorts of angles, so level is however it is held
-# when the round starts. Tipping the top edge away from you steers down.
+# when the round starts, or when a finger that was steering lets go. Tipping the top edge
+# away from you steers down.
 func tilt_axis(gravity):
 	if gravity==Vector3.ZERO: return Vector2.ZERO
 	if neutral==Vector3.ZERO: neutral=gravity
 	var roll=asin(clampf(gravity.x,-1,1))-asin(clampf(neutral.x,-1,1))
 	var pitch=wrapf(atan2(gravity.y,-gravity.z)-atan2(neutral.y,-neutral.z),-PI,PI)
-	return Vector2(tilt_share(roll),tilt_share(pitch))
+	return Vector2(tilt_share(roll),tilt_share(pitch))*Settings.tilt_way()
 
 func tilt_share(angle):
 	return clampf(sign(angle)*maxf(0,absf(angle)-TILT_SLACK)/TILT_RANGE*Settings.tilt_gain(),-1,1)
 
 func on_round_begin():
+	take_level()
+
+func take_level():
 	neutral=read_gravity()
 
 func press_at(p):
@@ -376,8 +380,10 @@ func drag_to(p):
 
 func release_at(_p):
 	stick=Vector2.ZERO
+	take_level()
 
 func focus_lost():
+	if arcade.down: take_level()
 	arcade.down=false
 	stick=Vector2.ZERO
 

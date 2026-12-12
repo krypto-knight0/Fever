@@ -43,6 +43,9 @@ const NEXT_AT=Vector2(470,1170)
 const SHOT_SPEED=2300.0
 # How long the launcher takes to ready the next orb once the last has landed.
 const RELOAD=.45
+# How long touches are ignored when the round starts by itself, as they may be meant for
+# the map it came from.
+const CALM=.3
 # How near the next orb a touch swaps it in.
 const SWAP_REACH=72.0
 # A cast sticks this near another orb: a little under touching, so it slips through a gap
@@ -68,6 +71,7 @@ var reload_left=0.0
 var swaps=0
 # Whether the touch under way began on the next orb, to swap it in.
 var swapping=false
+var calm=false
 # Orbs falling away: where, how fast and what color.
 var falling=[]
 # What each burst scored, shown where it was: where, how much, when, and whether the
@@ -354,6 +358,12 @@ func burst(cell):
 	return true
 
 # --- Input -----------------------------------------------------------------------------------
+
+func on_entry_finished():
+	calm=not arcade.briefing
+
+func ignores_press():
+	return arcade.entering or (calm and arcade.t<CALM)
 
 func press_at(p):
 	swapping=p.distance_to(NEXT_AT)<SWAP_REACH

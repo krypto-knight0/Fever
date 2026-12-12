@@ -12,8 +12,8 @@ signal on_beat_start
 const Registry=preload("res://scripts/minigames/registry.gd")
 const GAMES=Registry.GAMES
 # Choose a class's game for one fight. Registry says which it can play.
-static func pick_game(class_id):
-	return Registry.pick(class_id)
+static func pick_game(class_id,mode=Registry.game_mode):
+	return Registry.pick(class_id,mode)
 
 static func game_mode():
 	return Registry.game_mode
@@ -47,6 +47,8 @@ var entering=false
 var entry_time=0.0
 var finish_time=0.0
 var flourish
+# Covers a tall screen over and under the 3D picture, once the HUD that does has faded.
+var strips=Strips.new()
 var practice=false
 # Endless Practice: plays on past a Crit until the player fails. See Minigame.
 var endless=false
@@ -74,8 +76,23 @@ var pointer=Vector2.ZERO
 var press=Vector2.ZERO
 var swiped=false
 
+# The games are only made for Skill up to here.
+const MOST_SKILL=20
+# What the Easy setting gives: more Skill, and a slower game. Endless Practice is always
+# Normal, so that its bests compare.
+const EASY_SKILL=6
+const EASY_PACE=.85
+var easy=false
+
+class Strips extends Node2D:
+	var bleed=Vector2.ZERO
+	func _draw():
+		if bleed.x>0: draw_rect(Rect2(0,-bleed.x,720,bleed.x),NAVY)
+		if bleed.y>0: draw_rect(Rect2(0,1400,720,bleed.y),NAVY)
+
 func _ready():
-	Registry.load_mode()
+	strips.show_behind_parent=true
+	add_child(strips)
 	add_child(gauge)
 	gauge.position=Vector2(280,48)
 	if DisplayServer.get_name()!="headless":
@@ -144,7 +161,8 @@ func end_rehearsal():
 	player=null
 	victim=null
 
-func start(u,v,practice_mode=false,from_map=false,mode=-1,endless_mode=false):
+# `sharpness` is the player's Skill as it stands in the battle, if there's one going on.
+func start(u,v,practice_mode=false,from_map=false,mode=-1,endless_mode=false,sharpness=-1):
 	if return_tween and return_tween.is_valid(): return_tween.kill()
 	returning=false
 	entering=stage!=null and from_map and not practice_mode
@@ -152,6 +170,9 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1,endless_mode=false):
 	finish_time=0
 	if flourish: flourish.hide()
 	self_modulate=Color.WHITE
+	strips.bleed=bleed
+	strips.modulate.a=0.0 if entering else 1.0
+	strips.queue_redraw()
 	practice=practice_mode
 	endless=practice_mode and endless_mode
 	player=u
@@ -159,7 +180,8 @@ func start(u,v,practice_mode=false,from_map=false,mode=-1,endless_mode=false):
 	k=u.k if mode<0 else mode
 	best_before=Best.best(k) if endless else 0
 	new_best=false
-	skill=u.s[5]
+	easy=Settings.values.minigames==1 and not endless
+	skill=mini(MOST_SKILL,(u.s[5] if sharpness<0 else sharpness)+(EASY_SKILL if easy else 0))
 	t=0
 	score=0
 	started=false
@@ -209,6 +231,7 @@ func advance_entry(dt):
 	queue_redraw()
 	if u<1: return
 	entering=false
+	strips.modulate.a=1.0
 	scene_image.material.set_shader_parameter("entering",false)
 	scene_image.material.set_shader_parameter("progress",0.0)
 	stage.suspend_world()
@@ -225,8 +248,11 @@ func goals():
 func normal_reached():
 	return score>=goals()[1]
 
+func ease_pace():
+	return EASY_PACE if easy else 1.0
+
 func pace_multiplier():
-	return active.pace()
+	return active.pace()*ease_pace()
 
 func music_tempo():
 	return active.music_tempo() if active else 1.0
@@ -300,6 +326,8 @@ func return_to_map(focus,speed):
 		stage.render_game(self)
 		scene_image.material.set_shader_parameter("progress",u)
 		flourish.modulate.a=1.0-smoothstep(.0,.65,u)
+		# The picture's edges are the last of it to go.
+		strips.modulate.a=1.0-smoothstep(.45,1.0,u)
 		queue_redraw(),0.0,1.0,BLEND_TIME/speed)
 	return_tween.tween_callback(hide)
 

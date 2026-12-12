@@ -48,7 +48,7 @@ var patches=[]
 var trees=[]
 var scenery_material=ShaderMaterial.new()
 var shapes_material=ShaderMaterial.new()
-var cloud_material=ShaderMaterial.new()
+var cloud_material
 var ground=MeshInstance3D.new()
 var planted=false
 var batches={}
@@ -84,11 +84,8 @@ func build():
 		material.set_shader_parameter("mist",mist_color)
 	scenery_material.set_shader_parameter("palette",preload("res://art/medieval/hexagons_medieval.png"))
 	shapes_material.set_shader_parameter("painted",false)
-	cloud_material.shader=preload("res://scripts/shaders/dive_cloud.gdshader")
+	cloud_material=card_material(true)
 	cloud_material.set_shader_parameter("mist",mist_color)
-	cloud_material.set_shader_parameter("shadow",cloud_shadow)
-	cloud_material.set_shader_parameter("light",cloud_light)
-	cloud_material.set_shader_parameter("sun_direction",SUN_DIRECTION)
 	var torus=TorusMesh.new()
 	torus.inner_radius=.86
 	torus.outer_radius=1.0
@@ -316,8 +313,6 @@ func plant_forest(land,rng):
 
 # Three decks of cloud: far overhead, around the top of the dive, and scattered low.
 func plant_clouds(rng):
-	var big=stage.kit.geometry("medieval/cloud_big")
-	var small=stage.kit.geometry("medieval/cloud_small")
 	for deck in [[26,84.0,160.0,20.0,280.0,16.0,36.0],[34,38.0,80.0,14.0,190.0,7.0,17.0],[14,14.0,34.0,46.0,300.0,6.0,14.0]]:
 		var placed=0
 		var tries=0
@@ -328,7 +323,7 @@ func plant_clouds(rng):
 			at.y=rng.randf_range(deck[1],deck[2])
 			if distance_to_path(at)<size+5.0: continue
 			placed+=1
-			add_scenery("cloud-big" if placed%3 else "cloud-small",big if placed%3 else small,cloud_material,false,at,Vector3(size,size*rng.randf_range(.62,.95),size)*.56,rng.randf()*TAU)
+			add_scenery("cloud",cloud_card(),cloud_material,false,at,Vector3.ONE*size*rng.randf_range(.4,.54),rng.randf()*TAU)
 
 func warm():
 	if not planted: plant_land()

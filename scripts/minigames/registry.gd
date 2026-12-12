@@ -30,17 +30,17 @@ static var preloading=true
 static var title_screen=true
 # Each game's name, for the Practice panel.
 const NAMES=["Shield Swipe","Charge","Sky Gaps","Long Shot","Gem Match","Heartbeat","Trick Shot","Spiral Dive","Wild Ride","Shield Rush","Crossing","Orb Volley"]
-# The player's choice from the Squad menu, kept between launches.
+# The player's choice from the Squad menu. Quick Battle opens on Random.
 const RANDOM=0
 const FIRST=1
 const SECOND=2
 static var game_mode=RANDOM
-static var settings_path="user://minigame_mode.cfg"
 
-static func pick(class_id):
+# Rogue mode passes RANDOM, whatever Quick Battle is set to.
+static func pick(class_id,mode=game_mode):
 	var options=VARIANTS[class_id]
 	if not random_variants: return options[0]
-	match game_mode:
+	match mode:
 		FIRST: return options[0]
 		# A class with no alternate yet keeps its only game.
 		SECOND: return options[mini(1,options.size()-1)]
@@ -52,14 +52,5 @@ static func class_of(id):
 		if id in VARIANTS[class_id]: return class_id
 	return 0
 
-static func load_mode():
-	var settings=ConfigFile.new()
-	if settings.load(settings_path)==OK:
-		game_mode=clampi(settings.get_value("minigames","mode",RANDOM),RANDOM,SECOND)
-
 static func cycle_mode():
 	game_mode=(game_mode+1)%3
-	var settings=ConfigFile.new()
-	settings.load(settings_path)
-	settings.set_value("minigames","mode",game_mode)
-	settings.save(settings_path)

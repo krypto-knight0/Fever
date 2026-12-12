@@ -181,7 +181,7 @@ func scope_zoom():
 func sway():
 	var t=sway_time*SWAY_PACE
 	var tired=lerpf(STEADY,TIRED,clampf(hold_time/FATIGUE,0,1))
-	var amount=SWAY*view.pixels(distance)*(1.0-minf(.5,arcade.skill*.03))*smoothstep(0,1,scope)*tired*harder(SHAKIER,SHAKIEST)
+	var amount=SWAY*view.pixels(distance)*(1.0-minf(.5,arcade.skill*.03))*smoothstep(0,1,scope)*tired*harder(SHAKIER,SHAKIEST)*arcade.ease_pace()
 	return Vector2(.8*sin(t*1.37)+.35*sin(t*2.9),.6*sin(t*1.03)+.3*sin(t*2.3))*amount
 
 # Where the crosshair is, sway and all. A loosed shot holds its point.

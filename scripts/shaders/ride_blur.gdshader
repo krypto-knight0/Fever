@@ -1,7 +1,7 @@
 shader_type spatial;
-render_mode unshaded, depth_draw_never, depth_test_disabled, cull_disabled, shadows_disabled;
+render_mode unshaded, depth_draw_never, depth_test_disabled, cull_disabled, shadows_disabled, fog_disabled;
 
-// The rides' screen blur: the land smears along its own motion, worked out for each
+// The rides' screen blur, and the one on the way to a Rogue run's next map: the land smears along its own motion, worked out for each
 // pixel from its depth, and the distance softens as in distance_blur. It does both in
 // one pass, since a second one couldn't see the first one's picture. The rider
 // moves with the camera, so they stay sharp, and don't smear over the land.

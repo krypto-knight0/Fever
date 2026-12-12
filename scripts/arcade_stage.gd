@@ -63,7 +63,7 @@ const LandScene=preload("res://scripts/minigames/land_scene.gd")
 var gentle=GentleDraw.new()
 # Models the games share, loaded on another thread while the loading screen moves. One
 # that's missing here only loads later, the slow way.
-const MODELS=LandScene.HILLS+LandScene.MOUNTAINS+LandScene.ROCKS+LandScene.MAP_TREES+["medieval/cloud_big","medieval/cloud_small","medieval/barrel","medieval/crate_A_big","flowers","mushrooms"]
+const MODELS=LandScene.HILLS+LandScene.MOUNTAINS+LandScene.ROCKS+LandScene.MAP_TREES+["medieval/barrel","medieval/crate_A_big","flowers","mushrooms"]
 # Everything the warm-up drew with. A shader is dropped with the last material that
 # uses it, and would have to compile again in the middle of a round.
 var kept={}

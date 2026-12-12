@@ -20,6 +20,8 @@ var b=Rules.new()
 var world=World.new()
 var audio=Sound.new()
 var arcade=Arcade.new()
+# Rogue mode: its run, its map and its own screens.
+var rogue=preload("res://scripts/rogue/mode.gd").new()
 var roster=[2,3,5,0]
 # The Archer and Healer are Colorless (Battle.COLORLESS_CLASSES).
 var elements=[0,3,3,2]
@@ -49,7 +51,10 @@ var approach_destination=Rules.NONE
 var support_tiles={}
 var origin
 var paths={}
-var planned_path=[]
+var planned_path=[]:
+	set(value):
+		planned_path=value
+		b.run_up=b.steps(value)
 var drag_path=[]
 const SUPPORT_CURSOR=Color("b1fffa")
 var reach={}
@@ -76,6 +81,9 @@ var floaters=[]
 var hold_time=0.0
 var inspecting=Rules.NONE
 const CARD_HEIGHT=128
+# In a Rogue battle the card has another row, for the unit's skills.
+const SKILL_ROW=44
+var card_height=CARD_HEIGHT
 var inspected_moves={}
 var inspected_reach={}
 var pointer_down=false
@@ -93,7 +101,7 @@ var drag_unit=null
 # new graphics buffers. Drawing it again every frame, even while nothing moved, wore a
 # phone's graphics driver down until it crashed. So while the map waits for the player
 # it's only drawn again after a touch or a change, and now and then in case of a miss.
-const WAITING=["play","confirm","menu","practice","settings","over","title"]
+const WAITING=["rogue","play","confirm","menu","practice","settings","over","title"]
 const STAYS_AWAKE=.6
 const REST_GAP=.5
 var awake=STAYS_AWAKE
@@ -160,6 +168,8 @@ func _ready():
 	backdrop.tint(LoadingScreen.TINT)
 	backdrop.hide()
 	add_child(backdrop)
+	rogue.main=self
+	add_child(rogue)
 	# Last among the children, so it shows over the minigames too.
 	add_child(fps_label)
 	get_window().size_changed.connect(fit_layout,CONNECT_DEFERRED)
@@ -204,19 +214,38 @@ func fit_layout():
 	safe_bottom=frame.z
 	bottom_extra=height-frame.y-frame.z-1400
 	fps_label.position=Vector2(710-fps_label.size.x,1250+bottom_extra-fps_label.size.y-4)
-	var available=height-frame.y-frame.z-150.0-CARD_HEIGHT
+	var available=height-frame.y-frame.z-150.0-card_height
 	card_top=clampf((available-100.0*Rules.ROWS)*.5,10.0,24.0)
 	tile_size=minf(100.0,(available-card_top)/Rules.ROWS)
-	var board_center=frame.y+card_top+CARD_HEIGHT+Rules.ROWS*tile_size*.5
+	var board_center=frame.y+card_top+card_height+Rules.ROWS*tile_size*.5
 	world.camera.size=height/tile_size
 	world.camera.position=Vector3(3,0,(Rules.ROWS-1)*.5*World.Z)+world.camera.basis.z*20.0+world.camera.basis.y*(board_center-height*.5)/tile_size
 	var arcade_scale=minf(1.0,(height-frame.y-frame.z)/1400.0)
 	arcade.scale=Vector2.ONE*arcade_scale
 	arcade.position=Vector2((720-720*arcade_scale)*.5,(height-frame.y-frame.z-1400*arcade_scale)*.5)
 	arcade.bleed=Vector2(arcade.position.y+frame.y,arcade.position.y+frame.z)/arcade_scale
+	rogue.fit(height)
 	queue_redraw()
 
+# Whether a Rogue battle has had the board since the last Quick Battle.
+var board_lent=false
+
 func new_game():
+	rogue.fighting=false
+	board_lent=false
+	b.setup(board_seed,roster,elements,element_turn)
+	begin_battle()
+
+# Opens the fight a Rogue run has come to.
+func rogue_battle():
+	rogue.fighting=true
+	board_lent=true
+	rogue.run.set_board(b)
+	begin_battle()
+
+func begin_battle():
+	card_height=CARD_HEIGHT+(SKILL_ROW if rogue.fighting else 0)
+	threat=false if rogue.fighting else threat
 	pressed_enemy=null
 	confirming_press=false
 	history.clear()
@@ -226,7 +255,6 @@ func new_game():
 	dragging=false
 	browsing=false
 	drag_unit=null
-	b.setup(board_seed,roster,elements,element_turn)
 	fit_layout()
 	world.build(b)
 	state="play"
@@ -295,18 +323,18 @@ func refresh():
 	# destinations and attacks available from the original turn position.
 	var moves=paths if actor and not actor.spent else {}
 	for p in moves:
-		mark_range(reach,p,actor.k)
+		mark_range(reach,p,actor)
 	if threat:
 		for foe in b.living(true):
 			for p in b.paths(foe):
-				mark_range(danger,p,foe.k)
+				mark_range(danger,p,foe)
 	# Inspection never grants control of an enemy or changes the planned route.
 	inspected_moves.clear()
 	inspected_reach.clear()
 	var viewed=b.at(inspecting) if inspecting!=Rules.NONE else null
 	if viewed and (viewed.foe or (browsing and viewed!=actor and not viewed.spent)):
 		inspected_moves=b.paths(viewed)
-		for p in inspected_moves: mark_range(inspected_reach,p,viewed.k)
+		for p in inspected_moves: mark_range(inspected_reach,p,viewed)
 	var inspecting_unit=not inspected_moves.is_empty()
 	var unit=viewed if inspecting_unit else actor
 	var destinations=inspected_moves if inspecting_unit else moves
@@ -321,15 +349,17 @@ func refresh():
 	world.sync()
 	queue_redraw()
 
-func mark_range(cells,p,k):
-	for x in range(-Rules.MAX[k],Rules.MAX[k]+1):
-		for y in range(-Rules.MAX[k],Rules.MAX[k]+1):
+func mark_range(cells,p,u):
+	if u.then=="canto": return
+	var far=b.span(u)[1]
+	for x in range(-far,far+1):
+		for y in range(-far,far+1):
 			var q=p+Vector2i(x,y)
-			if b.inside(q) and b.in_range(k,p,q):
+			if b.inside(q) and b.reaches(u,p,q):
 				cells[q]=true
 
 func center(p):
-	return Vector2(360+(p.x-3)*tile_size,CARD_HEIGHT+card_top+(p.y+.5)*tile_size)
+	return Vector2(360+(p.x-3)*tile_size,card_height+card_top+(p.y+.5)*tile_size)
 
 func cell(pos):
 	var corner=center(Vector2i.ZERO)-Vector2.ONE*tile_size*.5
@@ -344,7 +374,7 @@ func remember_action():
 func snapshot(live=false):
 	var units=[]
 	for u in b.units:
-		units.append([origin if not live and u==actor else u.p,u.hp,u.spent])
+		units.append([origin if not live and u==actor else u.p,u.hp,u.spent,u.status.duplicate(),u.used.duplicate(),u.then,u.did])
 	var step={"units":units,"round":b.round_no,"selected":b.units.find(actor),"rng":b.rng.state}
 	if live:
 		step.merge({"state":state,"result":result,"origin":origin,"paths":paths.duplicate(),"planned_path":planned_path.duplicate(),
@@ -354,8 +384,12 @@ func snapshot(live=false):
 func has_draft():
 	return target!=null or (actor!=null and actor.p!=origin)
 
+# A Rogue battle can only be taken back so often. A move that isn't confirmed yet is always free.
+func undo_floor():
+	return history.size() if rogue.fighting and rogue.run.undos<=0 else 0
+
 func can_undo():
-	return not history.is_empty() or has_draft()
+	return undo_floor()<history.size() or (state!="over" and has_draft())
 
 func open_undo():
 	if not can_undo(): return
@@ -399,6 +433,10 @@ func show_step(index):
 		u.p=saved[0]
 		u.hp=saved[1]
 		u.spent=saved[2]
+		u.status=saved[3].duplicate()
+		u.used=saved[4].duplicate()
+		u.then=saved[5]
+		u.did=saved[6]
 		world.character(u).rest(0)
 	actor=b.units[step.selected] if step.selected>=0 else null
 	origin=step.get("origin",actor.p if actor else Rules.NONE)
@@ -415,16 +453,19 @@ func show_step(index):
 
 func undo_destination(row,direction):
 	var last=undo_steps.size()-1
-	var i=clampi(undo_index+direction,0,last)
+	var first=undo_floor()
+	var i=clampi(undo_index+direction,first,last)
 	if row==0:
 		if direction<0:
-			while i>0 and undo_steps[i-1].round==undo_steps[i].round: i-=1
+			while i>first and undo_steps[i-1].round==undo_steps[i].round: i-=1
 		else:
 			while i<last and undo_steps[i].round==undo_steps[undo_index].round: i+=1
 	return i
 
 func undo_input(pos):
 	if not undo_panel().has_point(pos):
+		# However far back it goes, one rewind is one use.
+		if rogue.fighting and undo_index<history.size(): rogue.run.undos-=1
 		history.resize(mini(undo_index,history.size()))
 		undo_steps.clear()
 		GameLog.note("Undo closed at step "+str(undo_index)+", "+state)
@@ -451,12 +492,16 @@ func cancel_preview():
 
 func start_turn(enemy):
 	enemy_banner=enemy
-	var healed=b.heal_on_fortresses(enemy)
+	# A battle's first turn begins with its own sound.
+	if enemy or b.round_no>1: audio.fx("enemy" if enemy else "turn")
+	var healed=b.begin_phase(enemy)
 	# The fortresses flank the middle row, where the turn banner flies in.
-	banner_started=ticks if healed.is_empty() else ticks+.80
+	banner_started=ticks if healed.is_empty() and b.events.is_empty() else ticks+.80
 	for p in healed:
 		world.fortress_pulse(p)
 		popup(p,"+"+str(healed[p]),0,MINT)
+	if healed: audio.fx("heal")
+	show_events()
 	queue_redraw()
 
 func notify_player(message):
@@ -474,11 +519,11 @@ func best_attack(v,options=paths):
 		if not b.can_act_from(actor,v,p):
 			continue
 		# Prefer avoiding a counter, then cheap routes and defensive cover.
-		var counter=actor.foe!=v.foe and b.in_range(v.k,v.p,p)
+		var counter=actor.foe!=v.foe and b.can_answer(v,p)
 		var cover=b.cover_percent(actor,p)*.1
 		var cost=0
 		for step in options[p].slice(1):
-			cost+=b.cost(actor.k,b.tiles[step])
+			cost+=b.step_cost(actor,b.tiles[step])
 		var rank=int(counter)*1000+cost*10-cover
 		if rank<lowest:
 			lowest=rank
@@ -500,21 +545,31 @@ func route_to(next_path):
 # or a legal attack/support position within the original movement budget.
 func trace_drag(p):
 	var v=b.at(p)
-	if not paths.has(p) and best_attack(v)==Rules.NONE: return []
+	var nearest=best_attack(v) if v and v!=actor else p
+	if not paths.has(nearest): return []
+	# With one step to take, or none, there's no route to trace.
+	if actor.then: return paths.get(nearest,[])
 	var prefix=drag_path.duplicate()
 	if prefix.is_empty(): prefix=planned_path.duplicate()
 	while prefix:
-		var remaining=Rules.MOVE[actor.k]
-		for step in prefix.slice(1): remaining-=b.cost(actor.k,b.tiles[step])
+		var remaining=b.move_of(actor)
+		for i in range(1,prefix.size()):
+			remaining-=b.step_cost(actor,b.tiles[prefix[i]])
+			# Nobody walks on from a leap to an ally.
+			if b.dist(prefix[i-1],prefix[i])>1: remaining=-1
 		var last=prefix.back()
 		var before=prefix.slice(0,prefix.size()-1)
-		if (p==last and paths.has(p)) or b.can_act_from(actor,v,last):
+		if (p==last and paths.has(p)) or (paths.has(last) and b.can_act_from(actor,v,last)):
 			return prefix
+		if remaining<0:
+			prefix.pop_back()
+			continue
 		var options=b.paths(actor,remaining,last,before)
 		var dest=best_attack(v,options) if v and v!=actor else p
 		if options.has(dest): return before+options[dest]
 		prefix.pop_back()
-	return []
+	# Only a leap gets there.
+	return paths.get(nearest,[])
 
 func tile_tap(p,from_drag=false):
 	if not b.inside(p):
@@ -532,9 +587,13 @@ func tile_tap(p,from_drag=false):
 		if destination!=actor.p:
 			approach_destination=destination
 			var next_path=traced if traced else paths[destination]
+			# The forecast is for the whole way there from the first step on.
+			b.run_up=b.steps(next_path)
 			var arrived=await walk(actor,route_to(next_path))
 			approach_destination=Rules.NONE
-			if not arrived: return
+			if not arrived:
+				b.run_up=b.steps(planned_path)
+				return
 			planned_path=next_path
 		audio.fx("select",1.25)
 		refresh()
@@ -577,7 +636,8 @@ func walk(u,route):
 		walk_step=create_tween()
 		walk_step.tween_property(body,"position",dest,0.114/speed).set_trans(Tween.TRANS_SINE)
 		walk_step.finished.connect(walk_step_ended.emit.bind(true),CONNECT_ONE_SHOT)
-		audio.fx("step",0.92+0.07*j)
+		# A wingbeat carries a Flier over two tiles.
+		if u.k!=2 or j%2: audio.stride(u.k)
 		var completed=await walk_step_ended
 		walk_step=null
 		if not completed:
@@ -600,12 +660,13 @@ func reposition(u,v):
 		model.face(pair[1]-unit.p)
 		model.move()
 		motion.tween_property(world.actors[b.units.find(unit)][0],"position",world.point(pair[1]),.24/speed).set_trans(Tween.TRANS_SINE)
-	audio.fx("step")
+		audio.stride(unit.k)
 	await motion.finished
 	b.resolve(u,v,2)
 	world.character(u).rest()
 	world.character(v).rest()
 	world.sync()
+	await show_events()
 
 func commit():
 	wait_unit=null
@@ -618,13 +679,31 @@ func commit():
 		await reposition(actor,target)
 		after_action()
 		return
+	if target and not Settings.plays_minigames():
+		state="resolve"
+		audio.fx("go")
+		await resolve(actor,target,b.lucky_grade(actor))
+		after_action()
+		return
 	if target:
+		# What an Overwatch or a Guardian does comes before the minigame, which is then
+		# against whoever is really there to be hit.
+		state="resolve"
+		if not await face_watchers(actor,target):
+			after_action()
+			return
+		var meant=target
+		target=b.guarded(actor,target)
+		if not is_same(meant,target):
+			show_events()
+			await wait_for(.6)
 		state="arcade"
 		audio.fx("go")
 		audio.arcade=true
-		arcade.start(actor,target,false,true,Arcade.pick_game(4 if actor.k==5 and target.foe!=actor.foe else actor.k))
+		arcade.start(actor,target,false,true,Arcade.pick_game(4 if actor.k==5 and target.foe!=actor.foe else actor.k,Arcade.Registry.RANDOM if rogue.fighting else Arcade.game_mode()),false,b.skill_of(actor))
 		return
-	actor.spent=true
+	b.finish(actor)
+	show_events()
 	world.character(actor).acknowledge(true)
 	audio.fx("select")
 	after_action()
@@ -653,14 +732,98 @@ func finish_arcade(grade):
 	await resolve(actor,target,grade,true)
 	after_action()
 
-func resolve(u,v,grade,from_arcade=false):
-	var outcome=b.forecast(u,v,grade)
-	world.ranges({},{})
-	await perform_strike(u,v,grade,outcome[0],from_arcade)
-	if outcome[1]:
-		await perform_strike(v,u,2,outcome[1])
-	u.spent=true
+# The shots taken at u before it can attack v. Returns whether it's still standing.
+func face_watchers(u,v):
+	for ally in b.watchers(u,v):
+		if u.hp<=0: break
+		var shot=b.watch_shot(ally)
+		world.ranges({},{})
+		show_events()
+		await perform_strike(ally,u,2,shot)
+		b.wound(u)
+	if u.hp>0: return true
+	b.finish(u)
 	world.sync()
+	return false
+
+func resolve(u,v,grade,from_arcade=false):
+	world.ranges({},{})
+	if not from_arcade:
+		if not await face_watchers(u,v): return
+		v=b.guarded(u,v)
+	show_events()
+	if target: target=v
+	var health=v.hp
+	b.open_fight(u,v)
+	# Only the first blow can carry on from the minigame's picture.
+	var carried=from_arcade
+	for pair in b.blows(u,v):
+		if pair[0].hp<=0 or pair[1].hp<=0: break
+		var answering=is_same(pair[0],v)
+		var dealt=2 if answering else grade
+		var amount=b.land_blow(pair[0],pair[1],dealt,answering)
+		await perform_strike(pair[0],pair[1],dealt,amount,carried and not answering)
+		carried=false
+		b.leave_mark(pair[0],pair[1],amount)
+		show_events()
+	b.finish(u,v,health-v.hp,grade)
+	await show_events()
+	world.sync()
+
+# Units a skill is moving, whose bars follow their models.
+var gliding=[]
+const GLIDE=.26
+
+# Shows what skills did, from battle.gd's list of it. Takes no time unless someone was
+# moved or hurt.
+func show_events():
+	if b.events.is_empty(): return
+	var shown=b.events.duplicate()
+	b.events.clear()
+	var moved=[]
+	var fallen=[]
+	var hurt=false
+	for event in shown:
+		var u=event[1]
+		var i=b.units.find(u)
+		var model=world.character(u)
+		if event[0]=="shift":
+			var slide=create_tween()
+			slide.tween_property(world.actors[i][0],"position",world.point(u.p),GLIDE/speed).set_trans(Tween.TRANS_SINE)
+			moved.append(u)
+			continue
+		var said=str(event[2])
+		var tone=SUN
+		match event[0]:
+			"heal":
+				said="+"+said
+				tone=MINT
+			"hurt":
+				said="−"+said
+				tone=CORAL
+				hurt=true
+				model.flash(FLASH_LENGTH/speed)
+				model.react(event[2],false,u.hp<=0,false,.5/speed)
+				burst(u.p,CORAL,8)
+				if u.hp<=0: fallen.append(u)
+		popup(u.p,said,0,tone)
+		# Over whatever else is still floating there.
+		var mine=floaters.back()
+		for other in floaters.slice(0,-1):
+			if absf(other[0].x-mine[0].x)<40 and absf(other[0].y-mine[0].y)<44: mine[0].y=other[0].y-46
+	if hurt: audio.fx("hit")
+	for u in moved: audio.stride(u.k)
+	if shown.any(func(event): return event[0]=="heal"): audio.fx("heal")
+	elif not hurt and shown.any(func(event): return event[0]=="note"): audio.fx("spark")
+	if fallen: audio.fx("fall")
+	if not hurt and not moved: return
+	gliding=moved
+	await wait_for(.55 if hurt else GLIDE)
+	gliding=[]
+	for u in fallen:
+		if u.hp<=0: world.actors[b.units.find(u)][0].hide()
+	for u in moved:
+		if u.hp>0: world.character(u).rest()
 
 const FLASH_ALONE=.08
 const FLASH_LENGTH=.19
@@ -722,7 +885,8 @@ func perform_strike(u,v,grade,amount,from_arcade=false):
 	victim.react(amount,heal,lethal,crit,recover)
 	var hurt=amount and not heal
 	if hurt: victim.flash(FLASH_LENGTH/speed)
-	audio.fx("miss" if not amount else ("crit" if crit or heal else "hit"),[.91,1.04,1.19,1.0][u.e])
+	audio.fx("miss" if not amount else ("heal" if heal else ("crit" if crit else "hit")),1.0 if heal else [.91,1.04,1.19,1.0][u.e])
+	if lethal: audio.fx("fall")
 	popup(v.p,("+" if heal else "−")+str(amount) if amount else "Miss",grade if amount else 0)
 	var recoil=create_tween().set_parallel()
 	# A hit unit stands out white by itself for a moment, before the burst covers it.
@@ -754,11 +918,20 @@ func end_check():
 	audio.fx("win" if result=="Victory" else "lose")
 	return true
 
+# What a unit whose skills let it carry on can do now.
+const CARRY_ON={"strike":"Can attack again","canto":"Can move 1 tile","":"Can act again"}
+
 func after_action():
+	var last=actor
 	target=null
 	actor=null
 	paths={}
 	if end_check():
+		return
+	if last and not last.foe and not last.spent and last.hp>0:
+		state="play"
+		select(last)
+		notify_player(CARRY_ON[last.then])
 		return
 	for v in b.living(false):
 		if not v.spent:
@@ -770,6 +943,8 @@ func after_action():
 func enemy_turn():
 	clear_inspection()
 	state="enemy"
+	b.end_phase(false)
+	show_events()
 	for ally in b.living(false): ally.spent=false
 	world.sync()
 	target=null
@@ -786,22 +961,27 @@ func enemy_turn():
 		if u.hp<=0:
 			continue
 		actor=u
-		var choice=b.ai(u)
-		await walk(u,choice[0])
-		if choice[1]:
-			target=choice[1]
-			preview=2
-			await wait_for(.28)
-			if u.foe==target.foe and u.k!=5:
-				await reposition(u,target)
-			else:
-				await resolve(u,target,2)
-			target=null
+		# Again for as long as its skills let it carry on.
+		while u.hp>0 and not u.spent:
+			var choice=b.ai(u)
+			await walk(u,choice[0])
+			if choice[1]:
+				target=choice[1]
+				preview=2
+				await wait_for(.28)
+				if u.foe==target.foe and u.k!=5:
+					await reposition(u,target)
+				else:
+					await resolve(u,target,2)
+				target=null
+			else: b.finish(u)
+			show_events()
+			world.sync()
+			if end_check():
+				return
+			await wait_for(.18)
 		u.spent=true
-		world.sync()
-		if end_check():
-			return
-		await wait_for(.18)
+	b.end_phase(true)
 	for u in b.units:
 		u.spent=false
 	b.round_no+=1
@@ -811,6 +991,9 @@ func enemy_turn():
 
 func open_menu():
 	menu_return=state
+	if rogue.fighting:
+		rogue.open_overlay("pause")
+		return
 	state="menu"
 	draft=roster.duplicate()
 	draft_e=range(4).map(func(i): return Rules.fit_element(draft[i],elements[i]))
@@ -825,18 +1008,18 @@ const SETTINGS_BUTTON=Rect2(107,858,506,79)
 const SETTINGS_PANEL=Rect2(55,220,610,998)
 const SETTINGS_TOP=330
 # The panel's choices, in sections that open one at a time. Each item is a slider,
-# a switch, a button, or the row of frame rates, with its label and, for a long one, the
+# a switch, a button, or a row of choices, with its label and, for a long one, the
 # short name its closed section shows.
 const SETTINGS_SECTIONS=[
 	["Audio",[["slider","music","Music"],["slider","effects","Sound"]]],
-	["Controls",[["switch","tap_to_start","Show mini-game intros"],["slider","gyro","Gyro steering","Gyro"]]],
-	["Graphics",[["slider","grass","Grass"],["frames","frame_rate","Frame rate"],["switch","shadows","Real-time shadows"],["switch","smooth","Smooth edges"],["switch","clouds","Cloud shade"],["switch","fps","Show frame rate"]]],
+	["Controls",[["choices","minigames","Mini-games"],["switch","tap_to_start","Show mini-game intros"],["slider","gyro","Gyro steering","Gyro"],["switch","invert_x","Invert gyro X"],["switch","invert_y","Invert gyro Y"]]],
+	["Graphics",[["slider","grass","Grass"],["choices","frame_rate","Frame rate"],["switch","shadows","Real-time shadows"],["switch","smooth","Smooth edges"],["switch","clouds","Cloud shade"],["switch","fps","Show frame rate"]]],
 	["Effects",[["slider","bloom","Bloom"],["slider","shake","Screen shake","Shake"],["switch","particles","Particles and trails"],["switch","blur","Blur effects"],["switch","motion_blur","Motion blur"],["switch","map_fx","Battle map effects"]]],
 	["Help",[["action","log","Export game log"],["note","version","Version"]]]]
 const SECTION_HEIGHT=64
 const SECTION_GAP=10
 const ITEM_GAP=8
-const ITEM_HEIGHTS={"slider":98,"switch":58,"frames":66,"action":98,"note":58}
+const ITEM_HEIGHTS={"slider":98,"switch":58,"choices":66,"action":98,"note":58}
 var settings_open=0
 
 # Where each section's bar sits, with the open one's items laid out beneath it.
@@ -890,13 +1073,11 @@ func slider_at(pos):
 		if entry[0][0]=="slider" and row.has_point(pos) and pos.y>=row.position.y+40: return entry[0][1]
 	return ""
 
-func frame_row():
-	return setting_row("frame_rate")
-func frame_choice(i):
-	var row=frame_row()
+func choice_box(key,i):
+	var row=setting_row(key)
 	var width=92
 	var gap=6
-	var count=Settings.FRAME_RATES.size()
+	var count=Settings.CHOICES[key].size()
 	var x=row.end.x-17-count*width-(count-1)*gap
 	return Rect2(x+i*(width+gap),row.get_center().y-22,width,44)
 
@@ -905,6 +1086,7 @@ func apply_settings():
 	Settings.apply_frame_rate()
 	Bloom.refresh()
 	world.apply_settings()
+	rogue.apply_settings()
 
 func flip_setting(key):
 	Settings.values[key]=not Settings.values[key]
@@ -926,13 +1108,14 @@ func settings_input(pos):
 	if setting_row("log").has_point(pos):
 		export_log()
 		return
-	if frame_row().has_point(pos):
+	for key in Settings.CHOICES:
+		if not setting_row(key).has_point(pos): continue
 		# A tap between choices, or on the label, takes the nearest one.
 		var nearest=0
-		for i in Settings.FRAME_RATES.size():
-			if absf(pos.x-frame_choice(i).get_center().x)<absf(pos.x-frame_choice(nearest).get_center().x): nearest=i
-		if nearest!=Settings.values.frame_rate:
-			Settings.values.frame_rate=nearest
+		for i in Settings.CHOICES[key].size():
+			if absf(pos.x-choice_box(key,i).get_center().x)<absf(pos.x-choice_box(key,nearest).get_center().x): nearest=i
+		if nearest!=Settings.values[key]:
+			Settings.values[key]=nearest
 			apply_settings()
 			audio.fx("select")
 		return
@@ -1065,7 +1248,13 @@ var press_glow=0.0
 var press_at=Vector2(-1,-1)
 
 func on_backdrop():
-	return state in ["title","practice"] or (state=="settings" and settings_from in ["title","practice"])
+	return state in ["title","practice"] or (state=="settings" and settings_from in ["title","practice","rogue"]) or (state=="rogue" and rogue.indoors())
+
+# The music for what's on screen, from sound.gd's THEMES.
+func theme():
+	if state=="arcade": return audio.theme
+	if rogue.fighting: return 3 if rogue.run.fight.boss else 0
+	return 2 if state=="rogue" or on_backdrop() else 0
 
 # The middle of the screen, which the tiles and the title center on.
 func backdrop_middle():
@@ -1075,7 +1264,7 @@ func update_backdrop(dt):
 	var shown=on_backdrop()
 	backdrop.visible=shown
 	# The loading screen warms the map's shaders up, so it's drawn until then.
-	world.visible=not shown or loading!=null
+	world.visible=(not shown and state!="rogue") or loading!=null
 	if not shown: return
 	backdrop_time+=dt
 	backdrop.advance(backdrop_time)
@@ -1089,16 +1278,10 @@ func backdrop_wave(at):
 func pressing(r):
 	return press_glow if r.has_point(press_at) else 0.0
 
-# A button: held, it sinks onto its shadow, its corners round off and its color
-# shifts. Returns where it's drawn.
+# A button that answers to the finger. Returns where it's drawn.
 func push_button(r,fill,radius,shadow=true):
-	var k=pressing(r)
-	var inset=r.size*.03*k
-	var drawn=Rect2(r.position+inset+Vector2(0,4*k),r.size-inset*2)
-	if shadow: box(drawn.position.x,r.position.y+6,drawn.size.x,drawn.size.y-4*k,Color(INK,.5),radius+16*k)
-	var held=fill.darkened(.14) if fill.get_luminance()>.62 else fill.lightened(.16)
-	box(drawn.position.x,drawn.position.y,drawn.size.x,drawn.size.y,fill.lerp(held,k),radius+16*k)
-	return drawn
+	return held_box(r,fill,radius,shadow,pressing(r))
+
 
 func title_button(i):
 	return Rect2(110,620+i*138+bottom_extra*.5,500,112)
@@ -1109,9 +1292,11 @@ func title_input(pos):
 		backdrop_wave(title_button(i).get_center())
 		match i:
 			0:
-				# Rogue is still to come.
-				audio.fx("step",.8)
+				rogue.open()
+
 			1:
+				if board_lent: new_game()
+				Arcade.Registry.game_mode=Arcade.Registry.RANDOM
 				state="play"
 				audio.fx("go")
 			2:
@@ -1123,14 +1308,16 @@ func title_input(pos):
 				audio.fx("select")
 		return
 
-# Fire, lightning and water, then Settings.
-const TITLE_FILLS=[Color("ed5344"),Color("21ac72"),Color("298be7"),MILK]
+const TITLE_ICONS=["map","fight","target","gear"]
 
 func draw_title():
-	text_at("Fever",360,470+bottom_extra*.5,104,MILK)
+	draw_texture_rect(LoadingScreen.LOGO,Rect2(LoadingScreen.LOGO_AT.position+Vector2(0,bottom_extra*.5),LoadingScreen.LOGO_AT.size),false)
 	for i in TITLE_BUTTONS.size():
-		var drawn=push_button(title_button(i),TITLE_FILLS[i],30)
-		text_at(TITLE_BUTTONS[i],360,drawn.get_center().y,36,INK if i==3 else MILK)
+		var drawn=push_button(title_button(i),MILK,30)
+		# As far from the left edge as from the top and bottom ones.
+		var middle=drawn.get_center().y
+		icon(TITLE_ICONS[i],drawn.position.x+drawn.size.y*.5+6,middle,1.3,INK)
+		text_at(TITLE_BUTTONS[i],360,middle,36)
 
 func battle_button(i):
 	return Rect2(98+178*i,964,168,95)
@@ -1172,6 +1359,33 @@ func menu_input(pos):
 		new_game()
 		return
 
+# The one way on from a finished Rogue battle.
+const ROGUE_OVER_HEIGHT=286.0
+func rogue_over():
+	return Rect2(82,screen_middle()-ROGUE_OVER_HEIGHT*.5,556,ROGUE_OVER_HEIGHT)
+
+# The same for a Quick Battle, with two ways on.
+const OVER_HEIGHT=383.0
+func over_panel():
+	return Rect2(82,screen_middle()-OVER_HEIGHT*.5,556,OVER_HEIGHT)
+
+func over_button(i):
+	return Rect2(138,over_panel().position.y+128+i*120,444,90)
+
+const CONFIRM_HEIGHT=272.0
+func confirm_panel():
+	return Rect2(82,screen_middle()-CONFIRM_HEIGHT*.5,556,CONFIRM_HEIGHT)
+
+# Not yet, then End turn.
+func confirm_button(i):
+	return Rect2(120+245*i,confirm_panel().end.y-140,230,95)
+
+func rogue_continue():
+	return Rect2(138,rogue_over().end.y-134,444,90)
+
+func screen_middle():
+	return (1400.0+bottom_extra+safe_bottom)*.5
+
 func tap(pos):
 	if undo_steps:
 		undo_input(pos)
@@ -1181,9 +1395,11 @@ func tap(pos):
 	if state=="over":
 		if undo_rect().has_point(pos):
 			open_undo()
-		elif absf(pos.y-807)<58:
+		elif rogue.fighting:
+			if rogue_continue().has_point(pos): rogue.finish_fight(result=="Victory")
+		elif over_button(1).grow(8).has_point(pos):
 			open_menu()
-		elif absf(pos.y-687)<51:
+		elif over_button(0).grow(8).has_point(pos):
 			board_seed+=1
 			new_game()
 		return
@@ -1201,7 +1417,7 @@ func tap(pos):
 		return
 	if state=="confirm":
 		state="play"
-		if pos.y>696 and pos.y<799 and pos.x>=365 and pos.x<602:
+		if confirm_button(1).grow(6).has_point(pos):
 			remember_action()
 			if actor:
 				actor.p=origin
@@ -1211,9 +1427,12 @@ func tap(pos):
 	if state!="play":
 		return
 	tip=""
-	if pos.y<card_top+CARD_HEIGHT:
+	if pos.y<card_top+card_height:
+		if rogue.fighting and pos.y>=card_top+CARD_HEIGHT-14 and shown_unit():
+			rogue.show_sheet(shown_unit())
+			return
 		if inspecting!=Rules.NONE: return
-		if target and pos.y>=card_top+63:
+		if target and pos.y>=card_top+63 and Settings.plays_minigames():
 			preview=clampi(int((pos.x-110)/125),0,3)
 			audio.fx("step",1.0+preview*0.08)
 		elif actor:
@@ -1323,8 +1542,11 @@ func go_back():
 			if inspecting!=Rules.NONE: clear_inspection()
 			else: cancel_preview()
 		"practice": state="title"
+		"rogue": rogue.go_back()
 		"settings": state=settings_from
-		"menu": state=menu_return
+		"menu":
+			if rogue.fighting: rogue.go_back()
+			else: state=menu_return
 		"confirm": state="play"
 
 func _input(event):
@@ -1340,6 +1562,9 @@ func _input(event):
 		return
 	if event.is_action_pressed("ui_cancel"):
 		go_back()
+		return
+	if rogue.showing():
+		rogue.pointer(event)
 		return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
@@ -1454,6 +1679,8 @@ func _process(dt):
 	fps_label.visible=Settings.values.fps
 	if fps_label.visible: fps_label.text=str(roundi(Engine.get_frames_per_second()))+" FPS"
 	update_backdrop(dt)
+	rogue.update(dt)
+	audio.play_theme(theme())
 	press_glow=move_toward(press_glow,1.0 if pointer_down else 0.0,dt/PRESS_TIME)
 	var tempo=arcade.music_tempo() if state=="arcade" else 1.0
 	if not is_equal_approx(audio.tracks[1].pitch_scale,tempo): audio.tracks[1].pitch_scale=tempo
@@ -1497,44 +1724,77 @@ func hp_bar(x,y,w,u,after=-1):
 func stats(u):
 	avatar(u.k,u.e,79,card_top+64,1.06,u.foe)
 	icon(str(u.e),186,card_top+30,.79,ELEMENT[u.e])
-	text_at(Rules.CLASSES[u.k],214,card_top+30,32,INK,1)
+	var called=u.get("name",Rules.CLASSES[u.k])
+	text_at(called,214,card_top+30,32,INK,1)
+	# Someone with a name still says what they are.
+	if u.has("name"): icon(CLASS_ICONS[u.k],242+font.get_string_size(called,HORIZONTAL_ALIGNMENT_LEFT,-1,32).x,card_top+30,.72,DIM)
 	text_at(str(u.hp)+" / "+str(u.s[0])+" HP",686,card_top+30,25,INK,-1)
 	hp_bar(167,card_top+54,518,u)
 	var magical=u.k in [4,5]
 	var icons=["magic" if magical else "sword","shield","ward","terrain_def","skill"]
-	var values=[str(u.s[2 if magical else 1]),str(b.defense(u,false)),str(b.defense(u,true)),str(b.cover_percent(u))+"%",str(u.s[5])]
+	var values=[str(b.attack_stat(u)),str(b.defense(u,false)),str(b.defense(u,true)),str(b.cover_percent(u))+"%",str(b.skill_of(u))]
+	# What a skill is raising or lowering just now stands out.
+	var braced=b.bracing(u)
+	var changes=[b.attack_stat(u)-u.s[2 if magical else 1],braced,braced,0,b.skill_of(u)-u.s[5]]
 	for i in icons.size():
 		var x=186+109*i
 		icon(icons[i],x,card_top+94,.77,DIM)
-		text_at(values[i],x+28,card_top+94,26,INK,1)
+		text_at(values[i],x+28,card_top+94,26,INK if not changes[i] else (Color("14855f") if changes[i]>0 else Color("c8452c")),1)
+
+# The unit whose card is open, if any.
+func shown_unit():
+	return b.at(inspecting) if inspecting!=Rules.NONE else actor
+
+# In a Rogue battle, the skills of whoever the card is about. A tap on them tells more.
+func draw_skills():
+	var y=card_top+CARD_HEIGHT+14
+	if inspecting==Rules.NONE and actor and target:
+		for side in [[actor,24],[b.interceptor(actor,target),372]]: skill_row(side[0],side[1],y,17,310)
+		return
+	var u=shown_unit()
+	if not u: return
+	if u.get("boons",[]).is_empty() and u.get("skills",[]).is_empty():
+		var words=["Boss"] if u.get("boss",false) else []
+		if b.status(u,"entangle"): words.append("Entangled, -1 move")
+		if b.status(u,"shatter"): words.append("Shattered, -"+str(b.status(u,"shatter"))+" Atk and Def")
+		text_at("   ".join(words) if words else "No skills",170,y,20,DIM,1)
+	else: skill_row(u,170,y,17,500)
 
 func forecast():
+	# A Guardian steps in for the one aimed at.
+	var facing=b.interceptor(actor,target)
 	avatar(actor.k,actor.e,60,card_top+63,.84,actor.foe)
-	avatar(target.k,target.e,660,card_top+63,.84,target.foe)
+	avatar(facing.k,facing.e,660,card_top+63,.84,facing.foe)
 	var friendly=actor.foe==target.foe
 	if friendly and actor.k!=5:
 		text_at(Rules.SUPPORT[actor.k],360,card_top+47,36)
 		text_at(Rules.CLASSES[actor.k]+"  →  "+Rules.CLASSES[target.k],360,card_top+92,24,DIM)
 		return
-	var f=b.forecast(actor,target,preview,approach_destination)
+	var f=b.forecast(actor,target,preview if Settings.plays_minigames() else 2,approach_destination)
 	if not friendly:
-		edge_badge(98,card_top+27,b.edge(actor,target))
-		edge_badge(622,card_top+27,b.edge(target,actor))
+		edge_badge(98,card_top+27,b.edge(actor,facing))
+		edge_badge(622,card_top+27,b.edge(facing,actor))
 	var a=maxi(0,actor.hp-f[1])
-	var t=clampi(target.hp+(1 if friendly else -1)*f[0],0,target.s[0])
+	var t=clampi(facing.hp+(1 if friendly else -1)*f[0],0,facing.s[0])
 	text_at(str(actor.hp)+" → "+str(a),232,card_top+26,30)
-	text_at(str(target.hp)+" → "+str(t),488,card_top+26,30)
+	text_at(str(facing.hp)+" → "+str(t),488,card_top+26,30)
 	icon("heal" if friendly else "fight",360,card_top+25,.77,MINT if friendly else CORAL)
 	hp_bar(126,card_top+47,208,actor,a)
-	hp_bar(386,card_top+47,208,target,t)
+	hp_bar(386,card_top+47,208,facing,t)
+	# Without minigames it's a Hit, or by these chances, a Glance or a Crit.
+	var played=Settings.plays_minigames()
+	var chances=[0,b.glance_chance(actor),0,b.crit_chance(actor)]
 	for i in 4:
-		var x=172+125*i
-		var on=i==preview
+		var x=172+125*i if played else [0,168,360,496][i]
+		if not played:
+			if i==0 or (i==1 and not chances[1]): continue
+			if i!=2: text_at(str(chances[i])+"%",x+40,card_top+94,21,DIM,1)
+		var on=i==(preview if played else 2)
 		if on:
 			box(x-57,card_top+68,114,54,INK,16)
 		var c=MILK if on else DIM
 		icon(["miss","shield","heal" if friendly else "sword","star" if friendly else "skull"][i],x-21,card_top+94,.62,c)
-		text_at(b.power(actor,target,i),x+14,card_top+94,23,c)
+		text_at(b.forecast(actor,target,i,approach_destination)[0],x+14,card_top+94,23,c)
 
 # Green chevrons up on a unit's portrait when its element or class has the edge over the
 # other, red ones down when it's at a disadvantage, and nothing when it's even.
@@ -1562,8 +1822,8 @@ func terrain_card(tile):
 		text_at(str(cost) if cost<999 else "×",x+104,card_top+91,28)
 
 func hud():
-	box(0,-position.y,720,card_top+CARD_HEIGHT+position.y,MILK)
-	box(0,card_top+CARD_HEIGHT-4,720,4,Color("1f38482a"))
+	box(0,-position.y,720,card_top+card_height+position.y,MILK)
+	box(0,card_top+card_height-4,720,4,Color("1f38482a"))
 	if inspecting!=Rules.NONE:
 		var u=b.at(inspecting)
 		if u:
@@ -1576,6 +1836,7 @@ func hud():
 		stats(actor)
 	else:
 		text_at("Turn "+str(b.round_no),360,card_top+64,34)
+	if rogue.fighting: draw_skills()
 	box(0,1250+bottom_extra,720,150+safe_bottom,MILK)
 	box(0,1250+bottom_extra,720,4,Color("1f38482a"))
 	var action=can_confirm_unit()
@@ -1594,6 +1855,14 @@ func hud():
 			box(x-49,1277+bottom_extra,98,86,INK if not target else (MINT if target.foe==actor.foe else CORAL),27)
 			col=MILK
 		icon(["undo","eye","check" if action else "next","menu"][i],x,1320+bottom_extra,1.16,col)
+	if rogue.fighting: draw_undo_count()
+
+# How many uses of Undo a Rogue battle has left, on its button.
+func draw_undo_count():
+	var at=Vector2(BUTTON_WIDTH*.5+42,1290+bottom_extra)
+	disk(at.x,at.y,19,MILK)
+	disk(at.x,at.y,16,CORAL if rogue.run.undos<=0 else INK)
+	text_at(rogue.run.undos,at.x,at.y,20,MILK)
 
 # Which of a class's minigames to play: a die for random, or a fixed choice.
 func draw_game_mode_button():
@@ -1669,16 +1938,22 @@ func note_value(key):
 	if key=="version": return "v"+str(ProjectSettings.get_setting("application/config/version","?"))
 	return ""
 
-func draw_frame_rate(row):
+# What the picked choice comes to, under its label.
+func choice_note(key):
+	if key=="frame_rate": return str(Settings.target_fps())+" FPS"
+	return ["Based on Skill","More forgiving",""][Settings.values.minigames]
+
+func draw_choices(row,key,label):
 	var middle=row.get_center().y
 	box(row.position.x,row.position.y,row.size.x,row.size.y,Color("e2eadf"),20)
-	text_at("Frame rate",row.position.x+23,middle-12,25,INK,1)
-	text_at(str(Settings.target_fps())+" FPS",row.position.x+23,middle+14,19,Color("6f8487"),1)
-	for i in Settings.FRAME_RATES.size():
-		var choice=frame_choice(i)
-		var picked=i==Settings.values.frame_rate
+	var note=choice_note(key)
+	text_at(label,row.position.x+23,middle-(12 if note else 1),25,INK,1)
+	text_at(note,row.position.x+23,middle+14,19,Color("6f8487"),1)
+	for i in Settings.CHOICES[key].size():
+		var choice=choice_box(key,i)
+		var picked=i==Settings.values[key]
 		box(choice.position.x,choice.position.y,choice.size.x,choice.size.y,MINT if picked else DIM,22)
-		text_at(Settings.FRAME_RATES[i],choice.get_center().x,choice.get_center().y-1,23,MILK if picked else INK)
+		text_at(Settings.CHOICES[key][i],choice.get_center().x,choice.get_center().y-1,23 if key=="frame_rate" else 20,MILK if picked else INK)
 
 func draw_slider(row,key,label):
 	var share=Settings.values[key]
@@ -1711,6 +1986,8 @@ func section_summary(i):
 		if item[0]=="slider":
 			var share=Settings.values[item[1]]
 			parts.append(item[3 if item.size()>3 else 2]+" "+("Off" if share==0 else str(roundi(share*100))+"%"))
+		elif item[1]=="minigames":
+			parts.append(item[2]+" "+Settings.MINIGAMES[Settings.values.minigames])
 		elif item[0]=="note":
 			parts.append(note_value(item[1]))
 	return "  ".join(parts.slice(0,2))
@@ -1725,7 +2002,7 @@ func draw_settings():
 		match item[0]:
 			"slider": draw_slider(entry[1],item[1],item[2])
 			"switch": draw_switch(entry[1],item[2],Settings.values[item[1]])
-			"frames": draw_frame_rate(entry[1])
+			"choices": draw_choices(entry[1],item[1],item[2])
 			"action": draw_action(entry[1],item[2],log_summary())
 			"note": draw_note(entry[1],item[2],note_value(item[1]))
 func route_arrow(cells,color,offset=0.0):
@@ -1756,6 +2033,7 @@ func _draw():
 	brackets.clear()
 	if state=="arcade" and not arcade.entering:
 		return
+	if state=="rogue": return
 	if on_backdrop():
 		if state=="title": draw_title()
 		else: draw_menu()
@@ -1793,7 +2071,7 @@ func _draw():
 			continue
 		var pos=center(u.p)
 		var supporting=target and actor and actor.k!=5 and actor.foe==target.foe and state in ["resolve","enemy"]
-		if (state=="moving" and u==actor) or (supporting and (u==actor or u==target)):
+		if (state=="moving" and u==actor) or u in gliding or (supporting and (u==actor or u==target)):
 			pos=world.camera.unproject_position(world.actors[b.units.find(u)][0].position)
 			pos=to_local(pos)-Vector2(0,tile_size*World.FOOT_Y)
 		var x=pos.x
@@ -1803,9 +2081,18 @@ func _draw():
 		disk(x-32,y-6,16,INK)
 		disk(x-32,y-6,14,ELEMENT[u.e])
 		icon(CLASS_ICONS[u.k],x-32,y-6,.57,MILK)
+		if u.get("boss",false):
+			icon("crown",x,y-tile_size*1.12,.95,INK)
+			icon("crown",x,y-tile_size*1.12,.72,SUN)
 		if u.spent:
 			disk(x+25,y-17,13,INK)
 			icon("check",x+25,y-17,.47,MILK)
+		var marks=0
+		for id in ["entangle","shatter","bardic","tailwind","courier"]:
+			if not b.status(u,id): continue
+			disk(x+34,y-4-27*marks,14,INK)
+			skill_badge(id,x+34,y-4-27*marks,12)
+			marks+=1
 	pulse_brackets()
 	for arrow in arrows: route_arrow(arrow[0],arrow[1],arrow[2])
 	if strike_fx: strike_fx.draw(self)
@@ -1825,24 +2112,29 @@ func _draw():
 	hud()
 	if state=="title":
 		draw_title()
-	if state in ["menu","practice","settings"]:
+	if state in ["menu","practice","settings"] and not rogue.showing():
 		draw_menu()
 	if state=="confirm" or state=="over":
 		box(0,-position.y,720,1400+bottom_extra+position.y+safe_bottom,Color("102f45a8"))
-		box(82,514,556,383,MILK,39)
+		var panel=confirm_panel() if state=="confirm" else (rogue_over() if rogue.fighting else over_panel())
+		box(panel.position.x,panel.position.y,panel.size.x,panel.size.y,MILK,39)
 		if state=="confirm":
-			text_at("End turn?",360,610,39)
+			text_at("End turn?",360,panel.position.y+72,39)
 			for j in 2:
-				var choice=push_button(Rect2(120+245*j,695,230,95),INK if j else Color("e2eadf"),24,false)
+				var choice=push_button(confirm_button(j),INK if j else Color("e2eadf"),24,false)
 				icon("check" if j else "close",choice.get_center().x,choice.get_center().y,1.1,MILK if j else INK)
 		else:
-			text_at(result,360,574,44)
-			for j in 2:
-				var choice=push_button(Rect2(138,642+j*120,444,90),INK if not j else Color("e2eadf"),25,false)
+			text_at(result,360,panel.position.y+78,44)
+			if rogue.fighting:
+				var on=push_button(rogue_continue(),INK,25,false)
+				text_at("Continue",360,on.get_center().y,30,MILK)
+			else: for j in 2:
+				var choice=push_button(over_button(j),INK if not j else Color("e2eadf"),25,false)
 				text_at("New battle" if not j else "Squad",360,choice.get_center().y,30,MILK if not j else INK)
-	if state=="over" and history:
+	if state=="over" and can_undo():
 		disk(BUTTON_WIDTH*.5,1320+bottom_extra,47,MILK)
 		icon("undo",BUTTON_WIDTH*.5,1320+bottom_extra,1.16,INK)
+		if rogue.fighting: draw_undo_count()
 	if tip and ticks<tip_until:
 		box(175,1155+bottom_extra,370,68,NAVY,25)
 		text_at(tip,360,1188+bottom_extra,25,MILK)
@@ -1852,7 +2144,7 @@ func _draw():
 func update_turn_banner():
 	var elapsed=ticks-banner_started
 	if state not in ["play","enemy","moving","resolve"] or undo_steps: elapsed=-1.0
-	turn_banner.show_at(elapsed,enemy_banner,(1400.0+bottom_extra+safe_bottom)*.5)
+	turn_banner.show_at(elapsed,enemy_banner,screen_middle())
 
 func draw_undo():
 	var corner=undo_panel().position

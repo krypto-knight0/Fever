@@ -52,7 +52,6 @@ func plant_land():
 	rng.seed=41
 	plant_far_woods(rng)
 	plant_ridges(rng)
-	plant_clouds(rng)
 	finish_scenery()
 	plant_tufts()
 	prepare_batches()

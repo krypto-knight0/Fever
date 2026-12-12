@@ -58,7 +58,6 @@ func plant_land():
 	finish_scenery(near_groves)
 	plant_backdrop(rng)
 	plant_hills(rng)
-	plant_clouds(rng)
 	finish_scenery(far_land)
 	plant_grass()
 	plant_loop_groves()
@@ -210,7 +209,7 @@ func flash_opponent():
 func render():
 	game.follow()
 	# The legs and swings keep up with the music as it quickens.
-	stage.hero.player.speed_scale=game.pace() if arcade.started and arcade.result<0 else 1.0
+	stage.hero.player.speed_scale=arcade.pace_multiplier() if arcade.started and arcade.result<0 else 1.0
 	if arcade.endless:
 		path_parameter("origin",ground_origin+Vector2(0,game.shift))
 		far_land.position.z=game.view.eye.z-game.EYE.z

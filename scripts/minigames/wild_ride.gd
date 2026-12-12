@@ -396,14 +396,18 @@ func read_gravity():
 	if gravity.length_squared()<1.0: gravity=Input.get_accelerometer()
 	return gravity.normalized() if gravity.length_squared()>=1.0 else Vector3.ZERO
 
-# Level is however the phone is held when the round starts.
+# Level is however the phone is held when the round starts, or when a finger that was
+# steering lets go.
 func tilt_axis(gravity):
 	if gravity==Vector3.ZERO: return 0.0
 	if neutral==Vector3.ZERO: neutral=gravity
 	var roll=asin(clampf(gravity.x,-1,1))-asin(clampf(neutral.x,-1,1))
-	return clampf(signf(roll)*maxf(0,absf(roll)-TILT_SLACK)/TILT_RANGE*Settings.tilt_gain(),-1,1)
+	return clampf(signf(roll)*maxf(0,absf(roll)-TILT_SLACK)/TILT_RANGE*Settings.tilt_gain(),-1,1)*Settings.tilt_way().x
 
 func on_round_begin():
+	take_level()
+
+func take_level():
 	neutral=read_gravity()
 
 func press_at(p):
@@ -424,8 +428,10 @@ func drag_to(p):
 
 func release_at(_p):
 	stick=0.0
+	take_level()
 
 func focus_lost():
+	if arcade.down: take_level()
 	arcade.down=false
 	stick=0.0
 
